@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("3.3.0.0")]
+[assembly:AssemblyVersion("4.0.0.0")]
 class Setup{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","PZLauncher");
  static string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\PZLauncher";
@@ -32,7 +32,7 @@ class Setup{
   File.Copy(Application.ExecutablePath,Uninstaller,true);
   Shortcut(menu,false);Shortcut(desktop,false);
   using(var k=Registry.CurrentUser.CreateSubKey(key)){
-   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion","3.3.0");
+   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion","4.0.0");
    k.SetValue("DisplayIcon",App);k.SetValue("InstallLocation",root);
    k.SetValue("UninstallString","\""+Uninstaller+"\" /remove");
    k.SetValue("NoModify",1);k.SetValue("NoRepair",1);

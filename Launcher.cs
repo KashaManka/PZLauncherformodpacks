@@ -64,7 +64,7 @@ partial class Launcher:Form {
  }
  static byte[] Download(string address){
   var req=(HttpWebRequest)WebRequest.Create(address);
-  req.UserAgent="PZLauncher/3.3";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
+  req.UserAgent="PZLauncher/4.0";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
   using(var r=(HttpWebResponse)req.GetResponse())using(var s=r.GetResponseStream())using(var m=new MemoryStream()){
    if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("Нужна прямая ссылка на файл");
    byte[] buf=new byte[16384];int n;
@@ -128,7 +128,7 @@ partial class Launcher:Form {
    return m.ToArray();
   }
  }
- static Dictionary<string,byte[]> ReadPack(bool remote){
+ static Dictionary<string,byte[]> ReadPack(bool remote,bool quiet=false){
   byte[] imported=null;
   if(remote&&local){
    if(new FileInfo(origin).Length>8388608)throw new Exception("ZIP больше 8 МБ");
@@ -153,7 +153,7 @@ partial class Launcher:Form {
   foreach(string folder in PatchNames(files))
    if(!files.Keys.Any(k=>k.StartsWith("mods/"+folder+"/")&&k.EndsWith("/mod.info")))throw new Exception("Нет mod.info для "+folder);
   currentData=data;currentMeta=meta;
-  Print((remote?"Источник   ":"Установлено   ")+meta[0]+(local?"   •   локальный ZIP":"   •   SHA-256 OK"));return files;
+  if(!quiet)Print((remote?"Источник   ":"Установлено   ")+meta[0]+(local?"   •   локальный ZIP":"   •   SHA-256 OK"));return files;
  }
  static bool Safe(string s){return s.Split('/').All(x=>Regex.IsMatch(x,@"^[\w. -]+$")&&!x.EndsWith(".")&&!x.EndsWith(" "));}
  static string[] PatchNames(Dictionary<string,byte[]> files){
@@ -229,6 +229,11 @@ partial class Launcher:Form {
   if(install&&Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру перед установкой");
 
   var files=ReadPack(remote);
+  if(files.ContainsKey("launcher.json")){
+   var descriptor=ParseSpec(files["launcher.json"],ModIds(TextOf(files["mods/default.txt"])));
+   Print("Разделов аддонов   "+descriptor.addons.Length);
+   if(descriptor.launch!=null)Print("Рекомендация по памяти Java   "+GB(Recommend((int)(Memory().total/MB),descriptor.launch.heapMiB)));
+  }
   var ids=Lines(TextOf(files["Workshop.txt"])).Select(x=>ulong.Parse(x.Split('=').Last())).Distinct().ToArray();
   var jars=files.ContainsKey("Java.txt")?Lines(TextOf(files["Java.txt"])):new string[0];
   if(ids.Length==0||ids.Length>1000||jars.Any(x=>!Safe(x.Replace('\\','/'))))throw new Exception("Ошибка списка модов");
@@ -266,6 +271,11 @@ partial class Launcher:Form {
    if(!File.Exists(p)||Hash(File.ReadAllBytes(p))!=Hash(kv.Value))Warn("Отсутствует или изменён   "+kv.Key);
   }
   Print("Профиль сборки   "+Regex.Matches(TextOf(files["mods/default.txt"]),@"mod\s*=").Count+" модов");
+  var notes=new List<string>();
+  var version=Path.Combine(home,"version.txt");
+  var build=File.Exists(version)?BuildNumber(File.ReadAllText(version)):42023999;
+  if(CheckOrder(ModIds(TextOf(files["mods/default.txt"])),ids.Select(id=>Path.Combine(ws,id.ToString(),"mods")).Concat(new[]{Path.Combine(home,"mods")}),build,notes)>0)warnings=true;
+  foreach(var note in notes)Print(note);
   if(!install)Steam(ids,false);
   outcome=warnings?"Нужна проверка   /   См. журнал":"Файлы и подписки проверены";
   Print(warnings?"Проверка завершена с замечаниями.":"Проверка пройдена. Разрешения Java подтверждаются в игре.");
@@ -286,7 +296,7 @@ partial class Launcher:Form {
    headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 3.3   /   Проверка установленного профиля");
+    Audit("PZ Launcher 4.0   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);

@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("3.3.0.0")]
+[assembly:AssemblyVersion("4.0.0.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);
@@ -15,7 +15,9 @@ partial class Launcher {
  ProgressBar progress=new ProgressBar();
  bool busy;
  string config=Path.Combine(app,"game.txt");
- Button[] tabs=new Button[3];
+ Panel perf=new Panel(),addons=new Panel(),health=new Panel(),monitor=new Panel();
+ Panel[] Pages{get{return new[]{library,events,prefs,perf,addons,health,monitor};}}
+ Button[] tabs=new Button[7];
  static string defaultUrl="https://github.com/KashaManka/ElKasha-Modpack";
  Label L(Control parent,string name,int x,int y,int w,int h,float size,Color color,bool bold=false){
   var l=new Label{Text=name,ForeColor=color,BackColor=Color.Transparent,Font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel),AutoEllipsis=true,UseMnemonic=false,TextAlign=ContentAlignment.MiddleLeft};
@@ -27,10 +29,14 @@ partial class Launcher {
   b.Click+=(s,e)=>{try{click();}catch(Exception ex){Prompt.Info(this,"Действие не выполнено",ex.Message);}};parent.Controls.Add(b);return b;
  }
  void ShowPage(int i){
-  int j=0;foreach(var p in new[]{library,events,prefs}){
+  if(busy&&i!=1&&i!=6&&i!=0)return;
+  int j=0;foreach(var p in Pages){
    p.Visible=i==j;tabs[j].BackColor=i==j?Color.FromArgb(63,42,39):nav.BackColor;
    tabs[j].ForeColor=i==j?Color.Coral:muted;j++;
   }
+  if(i==3)LoadPerformance();
+  if(i==4)LoadAddons();
+  if(i==5)RunScan();
  }
  void Summary(){
   if(busy)return;
@@ -48,12 +54,14 @@ partial class Launcher {
    if(!play)SelectSource(source.Text);
    game=path.Text.Trim().Trim('"');
    Directory.CreateDirectory(app);File.WriteAllText(config,game);
-   busy=true;library.Enabled=prefs.Enabled=false;
+   busy=true;library.Enabled=prefs.Enabled=perf.Enabled=addons.Enabled=health.Enabled=false;
    if(play){
     log.Clear();ShowPage(1);progress.Visible=true;status.Text="Запускаем игру…";
     if(!File.Exists(Path.Combine(game,"ProjectZomboid64.exe")))throw new Exception("Укажите папку игры в настройках.");
     await Task.Run(()=>{ConnectSteam();SteamAPI_Shutdown();});
-    Process.Start("steam://rungameid/108600");status.Text="Запуск передан Steam";ShowPage(0);return;
+    if(GameRunning())throw new Exception("Игра уже запущена.");
+    Preflight();
+    Process.Start("steam://rungameid/108600");status.Text="Запуск передан Steam";ShowPage(6);return;
    }
    progress.Visible=true;status.Text=update?"Получение сборки…":"Проверка файлов…";
    log.Clear();ShowPage(1);warnings=false;outcome="";Print(update?"Обновление сборки":"Проверка профиля");Print(local?"Источник   ZIP":github?"Источник   GitHub":"Источник   HTTPS");
@@ -63,7 +71,7 @@ partial class Launcher {
    status.Text=outcome;
    }catch(OperationCanceledException ex){status.Text=ex.Message;Print(ex.Message);ShowPage(0);}
   catch(Exception ex){status.Text="Операция прервана";ShowPage(1);Print(ex.Message);Audit(ex.GetType().Name+" "+ex.StackTrace);}
-  finally{busy=false;library.Enabled=prefs.Enabled=true;progress.Visible=cancelWait.Visible=false;Summary();}
+  finally{busy=false;library.Enabled=prefs.Enabled=perf.Enabled=addons.Enabled=health.Enabled=true;progress.Visible=cancelWait.Visible=false;Summary();}
  }
  Launcher(){
   AutoScaleMode=AutoScaleMode.None;Font=new Font("Segoe UI",14,GraphicsUnit.Pixel);
@@ -73,11 +81,12 @@ partial class Launcher {
   nav.BackColor=Color.FromArgb(24,28,35);nav.SetBounds(0,0,205,618);Controls.Add(nav);
   L(nav,"PZ",19,22,60,48,31,Color.Coral,true);L(nav,"LAUNCHER",77,30,124,36,17,Color.White,true);
   L(nav,"МЕНЮ",24,103,140,22,11,muted,true);
-  string[] names={"Библиотека","Журнал","Настройки"};
-  for(int i=0;i<3;i++){int j=i;tabs[i]=B(nav,"   "+names[i],12,137+i*50,181,44,()=>ShowPage(j));tabs[i].TextAlign=ContentAlignment.MiddleLeft;}
+  string[] names={"Библиотека","Журнал","Настройки","Память и запуск","Аддоны","Диагностика","Мониторинг"};
+  int row=0;
+  foreach(int index in new[]{0,3,4,6,5,1,2}){int j=index;tabs[j]=B(nav,"   "+names[j],12,137+row++*50,181,44,()=>ShowPage(j));tabs[j].TextAlign=ContentAlignment.MiddleLeft;}
   L(nav,"PROJECT ZOMBOID",24,534,175,26,13,Color.White,true);
-  L(nav,"Windows   /   v3.3",24,560,160,25,13,muted);
-  foreach(var p in new[]{library,events,prefs}){p.SetBounds(205,0,795,548);Controls.Add(p);}
+  L(nav,"Windows   /   v4.0",24,560,160,25,13,muted);
+  foreach(var p in Pages){p.SetBounds(205,0,795,548);Controls.Add(p);}
   var hero=new Panel{BackgroundImage=Art.Sunset(),BackgroundImageLayout=ImageLayout.Stretch};
   hero.SetBounds(24,24,747,272);library.Controls.Add(hero);
   L(hero,"PROJECT ZOMBOID    /    STEAM",25,26,330,23,12,Color.PeachPuff,true);
@@ -102,7 +111,7 @@ partial class Launcher {
   B(events,"Открыть логи",590,28,176,40,()=>{Directory.CreateDirectory(LogDir);Process.Start(LogDir);});
   cancelWait=B(events,"Отменить ожидание",374,28,202,40,()=>{cancelled=true;cancelWait.Enabled=false;status.Text="Отменяем ожидание…";});
   cancelWait.Visible=false;
-  Audit("PZ Launcher 3.3   /   Запуск");
+  Audit("PZ Launcher 4.0   /   Запуск");
   L(prefs,"Настройки",26,22,550,50,29,Color.White,true);
   updateInfo=L(prefs,"Проверка версии при запуске",26,466,505,44,14,muted);
   updateButton=B(prefs,"Проверить версию",550,466,211,44,()=>CheckLauncher(true));
@@ -119,6 +128,7 @@ partial class Launcher {
   B(prefs,"Резервные копии",398,393,187,42,()=>{var d=Path.Combine(home,"ElKashaBackups");if(Directory.Exists(d))Process.Start(d);else Prompt.Info(this,"Резервные копии","Копии появятся после первого изменения файлов.");});
   status=L(this,File.Exists(Path.Combine(path.Text,"ProjectZomboid64.exe"))?"●   Игра найдена в Steam":"Укажите папку игры в настройках",230,560,714,34,14,muted);
   progress.Style=ProgressBarStyle.Marquee;progress.SetBounds(230,548,742,4);progress.Visible=false;Controls.Add(progress);
+  BuildPerformance();BuildAddons();BuildHealth();BuildMonitor();
   ShowPage(0);FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Дождитесь завершения операции";}};
  }
 }
