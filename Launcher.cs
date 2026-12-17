@@ -15,12 +15,12 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-class Launcher:Form {
+partial class Launcher:Form {
  static bool local;
  static string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Zomboid");
  static string game;
  static TextBox log=new TextBox(), path=new TextBox();
- static FlowLayoutPanel buttons=new FlowLayoutPanel();
+
  static string testlog;
  static void Print(string s){
   if(testlog!=null){File.AppendAllText(testlog,s+"\r\n");return;}
@@ -241,45 +241,6 @@ class Launcher:Form {
   if(!install)Steam(ids,false);
   Print("Проверка завершена. Разрешения Java подтверждаются в игре.");
  }
- void ButtonFor(string label,Action action,bool accent){
-  var b=new Button{Text=label,AutoSize=true,Height=44,Padding=new Padding(9,7,9,7),FlatStyle=FlatStyle.Flat,BackColor=accent?Color.FromArgb(166,58,38):Color.FromArgb(48,55,59),ForeColor=Color.White};
-  b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>action();buttons.Controls.Add(b);
- }
- async void StartJob(bool remote,bool install){
-  game=path.Text.Trim().Trim('"');source.Enabled=buttons.Enabled=path.Enabled=false;log.Clear();
-  try{
-   SelectSource(source.Text);Print(origin);
-   await Task.Run(()=>Run(remote,install));
-   Directory.CreateDirectory(app);
-   source.Items.Remove(origin);source.Items.Insert(0,origin);source.SelectedIndex=0;
-   File.WriteAllLines(history,source.Items.Cast<string>().Take(20));
-  }catch(Exception e){Print("Ошибка • "+e.Message);}
-  finally{source.Enabled=buttons.Enabled=path.Enabled=true;}
- }
- Launcher(){
-  Text="El Kasha   /   Project Zomboid";ClientSize=new Size(850,635);MinimumSize=new Size(855,674);StartPosition=FormStartPosition.CenterScreen;
-  BackColor=Color.FromArgb(22,26,28);ForeColor=Color.White;Font=new Font("Segoe UI",10);
-  Controls.Add(new Label{Text="EL KASHA    /    SURVIVAL",Font=new Font("Segoe UI",21,FontStyle.Bold),AutoSize=true,Location=new Point(22,18)});
-  Controls.Add(new Label{Text="PROJECT ZOMBOID    •    42.23.0     /     Папка игры в Steam",ForeColor=Color.Silver,AutoSize=true,Location=new Point(26,74)});
-  path.SetBounds(26,102,664,30);path.Text=Find();Controls.Add(path);
-  var browse=new Button{Text="Выбрать папку",FlatStyle=FlatStyle.Flat};browse.SetBounds(698,100,125,31);
-  browse.Click+=(s,e)=>{using(var d=new FolderBrowserDialog())if(d.ShowDialog()==DialogResult.OK)path.Text=d.SelectedPath;};Controls.Add(browse);
-  Controls.Add(new Label{Text="Ссылка на сборку    /    GitHub или HTTPS manifest.txt",ForeColor=Color.Silver,AutoSize=true,Location=new Point(26,149)});
-  source.SetBounds(26,177,797,31);
-  if(File.Exists(history))source.Items.AddRange(File.ReadAllLines(history));
-  if(source.Items.Count==0)source.Items.Add("https://github.com/KashaManka/ElKasha-Modpack");
-  source.SelectedIndex=0;Controls.Add(source);
-  log.SetBounds(26,228,797,258);log.ReadOnly=true;log.Multiline=true;log.ScrollBars=ScrollBars.Vertical;log.BackColor=Color.FromArgb(32,38,40);log.ForeColor=Color.Gainsboro;log.BorderStyle=BorderStyle.FixedSingle;
-  log.Text="Вставьте ссылку или выберите сборку из списка.\r\n\r\nОткрытая сборка скачивается без входа. Для закрытой примите приглашение и установите Git for Windows с Git Credential Manager.\r\n\r\nЗакройте игру и запустите Steam. Разрешения Java подтверждаются в ZombieBuddy.";
-  buttons.SetBounds(23,498,808,124);Controls.Add(buttons);
-  ButtonFor("Установить / обновить",()=>StartJob(true,true),true);
-  ButtonFor("Выбрать ZIP",()=>{using(var d=new OpenFileDialog{Filter="Сборка ZIP|*.zip"})if(d.ShowDialog()==DialogResult.OK)source.Text=d.FileName;},false);
-  ButtonFor("Запросить доступ",()=>{try{SelectSource(source.Text);Clipboard.SetText("Пригласи меня в "+origin+". Мой ник на GitHub — @");Print("Запрос скопирован. Допиши свой ник и отправь владельцу сборки.");}catch(Exception ex){Print(ex.Message);}},false);
-  ButtonFor("Git для Windows",()=>Process.Start("https://git-scm.com/download/win"),false);
-  ButtonFor("Проверить",()=>StartJob(false,false),false);
-  ButtonFor("ZombieBuddy",()=>Process.Start("https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853"),false);
-  ButtonFor("Играть",()=>Process.Start("steam://rungameid/108600"),false);
- }
  [STAThread]static int Main(string[] args){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==2&&args[0]=="--remote-test"){
@@ -288,6 +249,8 @@ class Launcher:Form {
    try{game=Find();SelectSource(args[1]);var files=ReadPack(true);Install(files,home);Install(files,home);cache=Path.Combine(home,"cache");Directory.CreateDirectory(cache);File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);Run(false,false);return 0;}
    catch(Exception e){Print(e.ToString());return 1;}
   }
-  Application.EnableVisualStyles();Application.Run(new Launcher());return 0;
+  Application.EnableVisualStyles();using(var f=new Launcher()){if(args.Length==1&&args[0]=="--preview"){f.Show();Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,f.Width,f.Height));b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview.png"));}return 0;}Application.Run(f);}return 0;
  }
 }
+
+
