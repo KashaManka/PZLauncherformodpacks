@@ -64,7 +64,7 @@ partial class Launcher:Form {
  }
  static byte[] Download(string address){
   var req=(HttpWebRequest)WebRequest.Create(address);
-  req.UserAgent="PZLauncher/2";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
+  req.UserAgent="PZLauncher/3.2";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
   using(var r=(HttpWebResponse)req.GetResponse())using(var s=r.GetResponseStream())using(var m=new MemoryStream()){
    if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("Нужна прямая ссылка на файл");
    byte[] buf=new byte[16384];int n;
@@ -97,14 +97,18 @@ partial class Launcher:Form {
  }
  static byte[] currentData;
  static string[] currentMeta;
- static byte[] Git(string args){
+ static byte[] Git(string args,bool background=false){
   var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git/bin/git.exe");
   if(!File.Exists(exe))throw new Exception("Для закрытой сборки установите Git for Windows с Git Credential Manager и повторите вход.");
   var start=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+  if(background){
+   start.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+   start.EnvironmentVariables["GCM_INTERACTIVE"]="never";
+  }
   using(var proc=Process.Start(start))using(var m=new MemoryStream()){
    var errors=proc.StandardError.ReadToEndAsync();
    var read=proc.StandardOutput.BaseStream.CopyToAsync(m);
-   if(!proc.WaitForExit(120000)){proc.Kill();throw new Exception("Истекло время ожидания Git");}
+   if(!proc.WaitForExit(background?25000:120000)){proc.Kill();throw new Exception("Истекло время ожидания Git");}
    read.Wait();errors.Wait();
    if(proc.ExitCode!=0)throw new Exception("Не удалось получить сборку. Проверьте сеть и доступ к закрытому репозиторию.");
    return m.ToArray();
@@ -258,6 +262,7 @@ partial class Launcher:Form {
  }
  [STAThread]static int Main(string[] args){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+  if(args.Length==1&&args[0]=="--check-release")return TestUpdate();
   if(args.Length==2&&args[0]=="--remote-test"){
    home=Path.Combine(Path.GetTempPath(),"ElKasha-"+Guid.NewGuid());Directory.CreateDirectory(home);
    testlog=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test.log");
@@ -269,7 +274,7 @@ partial class Launcher:Form {
   if(args.Length==1&&args[0]=="--audit"){
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 3.1   /   Проверка установленного профиля");
+    Audit("PZ Launcher 3.2   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);
@@ -280,5 +285,3 @@ partial class Launcher:Form {
   using(var f=new Launcher()){if(args.Length==1&&args[0]=="--preview"){f.Show();Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,f.Width,f.Height));b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview.png"));}return 0;}Application.Run(f);}return 0;
  }
 }
-
-

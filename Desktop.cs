@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("3.1.0.0")]
+[assembly:AssemblyVersion("3.2.0.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);
@@ -68,7 +68,7 @@ partial class Launcher {
   string[] names={"Библиотека","Журнал","Настройки"};
   for(int i=0;i<3;i++){int j=i;tabs[i]=B(nav,"   "+names[i],12,137+i*50,181,44,()=>ShowPage(j));tabs[i].TextAlign=ContentAlignment.MiddleLeft;}
   L(nav,"PROJECT ZOMBOID",24,534,175,26,13,Color.White,true);
-  L(nav,"Windows   /   v3.1",24,560,160,25,13,muted);
+  L(nav,"Windows   /   v3.2",24,560,160,25,13,muted);
   foreach(var p in new[]{library,events,prefs}){p.SetBounds(205,0,795,548);Controls.Add(p);}
   var hero=new Panel{BackgroundImage=Art.Sunset(),BackgroundImageLayout=ImageLayout.Stretch};
   hero.SetBounds(24,24,747,272);library.Controls.Add(hero);
@@ -92,8 +92,11 @@ partial class Launcher {
   log.Text=Previous();events.Controls.Add(log);
   if(log.Text.Length==0)log.Text="Здесь появятся результаты установки и проверки.";
   B(events,"Открыть логи",590,28,176,40,()=>{Directory.CreateDirectory(LogDir);Process.Start(LogDir);});
-  Audit("PZ Launcher 3.1   /   Запуск");
+  Audit("PZ Launcher 3.2   /   Запуск");
   L(prefs,"Настройки",26,22,550,50,29,Color.White,true);
+  updateInfo=L(prefs,"Проверка версии при запуске",26,466,505,44,14,muted);
+  updateButton=B(prefs,"Проверить версию",550,466,211,44,()=>CheckLauncher(true));
+  if(Environment.GetCommandLineArgs().Length==1)Shown+=(s,e)=>CheckLauncher(false);
   L(prefs,"Папка Project Zomboid в Steam",26,98,550,32,17,Color.White,true);
   path.SetBounds(26,147,560,30);path.BackColor=panel;path.ForeColor=Color.White;path.Text=File.Exists(config)?File.ReadAllText(config):Find();prefs.Controls.Add(path);
   B(prefs,"Обзор",601,141,160,36,()=>{using(var d=new FolderBrowserDialog())if(d.ShowDialog()==DialogResult.OK)path.Text=d.SelectedPath;});
@@ -109,4 +112,3 @@ partial class Launcher {
   ShowPage(0);FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Дождитесь завершения операции";}};
  }
 }
-
