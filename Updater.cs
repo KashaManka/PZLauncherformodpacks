@@ -75,7 +75,18 @@ partial class Launcher {
   checking=true;updateButton.Enabled=false;
   updateInfo.Text="Проверяем обновления программы…";
   try{
-   var latest=await Task.Run(()=>Latest(manual));
+   // Allow the first private update check to open GitHub, but do not
+   // reopen a cancelled browser login on every launch.
+   var marker=Path.Combine(UpdateDir,"auth-deferred");
+   bool interactive=manual||!File.Exists(marker);
+   Release latest;
+   try{
+    latest=await Task.Run(()=>Latest(interactive));
+    if(File.Exists(marker))File.Delete(marker);
+   }catch(UnauthorizedAccessException){
+    if(Directory.Exists(UpdateDir))File.WriteAllText(marker,"");
+    throw;
+   }
    if(IsDisposed||Disposing)return;
    bool newer=latest.Version>Current;
    updateInfo.Text=newer?"Доступна версия "+latest.Version.ToString(3):"Установлена актуальная версия "+Current.ToString(3);
@@ -103,9 +114,9 @@ partial class Launcher {
   }finally{checking=false;if(!IsDisposed)updateButton.Enabled=true;}
  }
 
- static int TestUpdate(){
+ static int TestUpdate(bool allowBrowser=false){
   try{
-   var latest=Latest(false);
+   var latest=Latest(allowBrowser);
    var verified=latest.Payload();
    if(latest.Version!=Current||latest.Version<=new Version(3,1,0,0))return 2;
    if(Hash(verified)!=Hash(File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"PZLauncherSetup.exe"))))return 3;

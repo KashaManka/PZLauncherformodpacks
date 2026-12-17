@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("3.2.0.0")]
+[assembly:AssemblyVersion("3.3.0.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);
@@ -41,12 +41,20 @@ partial class Launcher {
    info.Text=File.Exists(f)?"Последняя установка   /   "+File.ReadLines(f).First():"Сборка ещё не установлена через этот лаунчер";
   }catch{title.Text="Новая сборка";info.Text="Укажите адрес или выберите файл";}
  }
- async void Job(bool update){
+ async void Job(bool update,bool play=false){
   if(busy)return;
   try{
-   SelectSource(source.Text);game=path.Text.Trim().Trim('"');
+   cancelled=false;cancelWait.Visible=false;
+   if(!play)SelectSource(source.Text);
+   game=path.Text.Trim().Trim('"');
    Directory.CreateDirectory(app);File.WriteAllText(config,game);
    busy=true;library.Enabled=prefs.Enabled=false;
+   if(play){
+    log.Clear();ShowPage(1);progress.Visible=true;status.Text="Запускаем игру…";
+    if(!File.Exists(Path.Combine(game,"ProjectZomboid64.exe")))throw new Exception("Укажите папку игры в настройках.");
+    await Task.Run(()=>{ConnectSteam();SteamAPI_Shutdown();});
+    Process.Start("steam://rungameid/108600");status.Text="Запуск передан Steam";ShowPage(0);return;
+   }
    progress.Visible=true;status.Text=update?"Получение сборки…":"Проверка файлов…";
    log.Clear();ShowPage(1);warnings=false;outcome="";Print(update?"Обновление сборки":"Проверка профиля");Print(local?"Источник   ZIP":github?"Источник   GitHub":"Источник   HTTPS");
    await Task.Run(()=>Run(update,update));
@@ -55,7 +63,7 @@ partial class Launcher {
    status.Text=outcome;
    }catch(OperationCanceledException ex){status.Text=ex.Message;Print(ex.Message);ShowPage(0);}
   catch(Exception ex){status.Text="Операция прервана";ShowPage(1);Print(ex.Message);Audit(ex.GetType().Name+" "+ex.StackTrace);}
-  finally{busy=false;library.Enabled=prefs.Enabled=true;progress.Visible=false;Summary();}
+  finally{busy=false;library.Enabled=prefs.Enabled=true;progress.Visible=cancelWait.Visible=false;Summary();}
  }
  Launcher(){
   AutoScaleMode=AutoScaleMode.None;Font=new Font("Segoe UI",14,GraphicsUnit.Pixel);
@@ -68,14 +76,14 @@ partial class Launcher {
   string[] names={"Библиотека","Журнал","Настройки"};
   for(int i=0;i<3;i++){int j=i;tabs[i]=B(nav,"   "+names[i],12,137+i*50,181,44,()=>ShowPage(j));tabs[i].TextAlign=ContentAlignment.MiddleLeft;}
   L(nav,"PROJECT ZOMBOID",24,534,175,26,13,Color.White,true);
-  L(nav,"Windows   /   v3.2",24,560,160,25,13,muted);
+  L(nav,"Windows   /   v3.3",24,560,160,25,13,muted);
   foreach(var p in new[]{library,events,prefs}){p.SetBounds(205,0,795,548);Controls.Add(p);}
   var hero=new Panel{BackgroundImage=Art.Sunset(),BackgroundImageLayout=ImageLayout.Stretch};
   hero.SetBounds(24,24,747,272);library.Controls.Add(hero);
   L(hero,"PROJECT ZOMBOID    /    STEAM",25,26,330,23,12,Color.PeachPuff,true);
   title=L(hero,"",23,79,430,94,35,Color.White,true);
   info=L(hero,"",26,174,440,28,14,Color.White);
-  B(hero,"▶    ИГРАТЬ",26,212,170,44,()=>Process.Start("steam://rungameid/108600"),true);
+  B(hero,"▶    ИГРАТЬ",26,212,170,44,()=>Job(false,true),true);
   L(library,"Источник сборки",24,308,350,32,17,Color.White,true);
   source.SetBounds(24,351,602,30);source.BackColor=panel;source.ForeColor=Color.White;source.FlatStyle=FlatStyle.Flat;
   if(File.Exists(history))source.Items.AddRange(File.ReadAllLines(history));
@@ -92,7 +100,9 @@ partial class Launcher {
   log.Text=Previous();events.Controls.Add(log);
   if(log.Text.Length==0)log.Text="Здесь появятся результаты установки и проверки.";
   B(events,"Открыть логи",590,28,176,40,()=>{Directory.CreateDirectory(LogDir);Process.Start(LogDir);});
-  Audit("PZ Launcher 3.2   /   Запуск");
+  cancelWait=B(events,"Отменить ожидание",374,28,202,40,()=>{cancelled=true;cancelWait.Enabled=false;status.Text="Отменяем ожидание…";});
+  cancelWait.Visible=false;
+  Audit("PZ Launcher 3.3   /   Запуск");
   L(prefs,"Настройки",26,22,550,50,29,Color.White,true);
   updateInfo=L(prefs,"Проверка версии при запуске",26,466,505,44,14,muted);
   updateButton=B(prefs,"Проверить версию",550,466,211,44,()=>CheckLauncher(true));

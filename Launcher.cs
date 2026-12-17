@@ -64,7 +64,7 @@ partial class Launcher:Form {
  }
  static byte[] Download(string address){
   var req=(HttpWebRequest)WebRequest.Create(address);
-  req.UserAgent="PZLauncher/3.2";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
+  req.UserAgent="PZLauncher/3.3";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
   using(var r=(HttpWebResponse)req.GetResponse())using(var s=r.GetResponseStream())using(var m=new MemoryStream()){
    if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("Нужна прямая ссылка на файл");
    byte[] buf=new byte[16384];int n;
@@ -86,31 +86,45 @@ partial class Launcher:Form {
     res.Close();
     try{Download("https://api.github.com/repos/"+origin.Substring(19));throw new Exception("В открытом репозитории нет manifest.txt");}
     catch(WebException api){if(api.Response==null||((HttpWebResponse)api.Response).StatusCode!=HttpStatusCode.NotFound)throw;api.Response.Close();}
-    if(testlog==null&&!Confirm("GitHub","Открыть закрытую сборку?","Проверьте адрес и приглашение владельца. Git Credential Manager использует сохранённый вход или откроет браузер для авторизации.","Войти в GitHub",new[]{"Репозиторий",origin.Substring(19)}))throw new OperationCanceledException("Вход отменён");
     web=null;
     Directory.CreateDirectory(cache);
-    if(!Directory.Exists(repo))Git("init --bare \""+repo+"\"");
-    Git("--git-dir=\""+repo+"\" fetch --no-tags --depth 1 "+origin+".git HEAD");
+    if(!Directory.Exists(repo))Git("init --bare \""+repo+"\"",true);
+    Print("Закрытая сборка. Если понадобится вход, GitHub откроется в браузере.");
+    Waiting("Проверка доступа GitHub   /   При необходимости войдите в браузере");
+    try{
+     Git("--git-dir=\""+repo+"\" fetch --no-tags --depth 1 "+origin+".git HEAD",false,true);
+    }finally{Waiting(null);}
+    CancelPoint();
+    Print("Доступ к сборке подтверждён.");
    }
   }
-  return Git("--git-dir=\""+repo+"\" show FETCH_HEAD:"+name);
+  return Git("--git-dir=\""+repo+"\" show FETCH_HEAD:"+name,true);
  }
  static byte[] currentData;
  static string[] currentMeta;
- static byte[] Git(string args,bool background=false){
+ static byte[] Git(string args,bool background=false,bool cancellable=false){
   var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git/bin/git.exe");
+  if(!File.Exists(exe))exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs/Git/bin/git.exe");
   if(!File.Exists(exe))throw new Exception("Для закрытой сборки установите Git for Windows с Git Credential Manager и повторите вход.");
   var start=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-  if(background){
-   start.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
-   start.EnvironmentVariables["GCM_INTERACTIVE"]="never";
-  }
+  start.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+  start.EnvironmentVariables["GCM_INTERACTIVE"]=background?"never":"auto";
+  start.EnvironmentVariables["GCM_GITHUB_AUTHMODES"]="browser";
+  if(!background)start.Arguments="-c credential.helper= -c credential.helper=manager "+args;
   using(var proc=Process.Start(start))using(var m=new MemoryStream()){
    var errors=proc.StandardError.ReadToEndAsync();
    var read=proc.StandardOutput.BaseStream.CopyToAsync(m);
-   if(!proc.WaitForExit(background?25000:120000)){proc.Kill();throw new Exception("Истекло время ожидания Git");}
+   var timer=Stopwatch.StartNew();
+   while(!proc.WaitForExit(300)){
+    if(cancellable&&cancelled){if(!proc.HasExited)proc.Kill();CancelPoint();}
+    if(timer.Elapsed.TotalSeconds>(background?25:600)){if(!proc.HasExited)proc.Kill();throw new Exception("Истекло время ожидания GitHub");}
+   }
    read.Wait();errors.Wait();
-   if(proc.ExitCode!=0)throw new Exception("Не удалось получить сборку. Проверьте сеть и доступ к закрытому репозиторию.");
+   if(proc.ExitCode!=0){
+    if(Regex.IsMatch(errors.Result,@"(?i)authenticat|not found|denied|cancel|credential|terminal prompts disabled"))
+     throw new UnauthorizedAccessException("Нет доступа к GitHub. Проверьте приглашение, выбранный аккаунт и адрес репозитория.");
+    throw new IOException("Git не смог получить файлы. Проверьте сеть и Git for Windows.");
+   }
    return m.ToArray();
   }
  }
@@ -181,11 +195,7 @@ partial class Launcher:Form {
  [DllImport(dll)]static extern ulong SteamAPI_ISteamUGC_SubscribeItem(IntPtr u,ulong id);
  [DllImport(dll)]static extern byte SteamAPI_ISteamUGC_DownloadItem(IntPtr u,ulong id,byte priority);
  static void Steam(ulong[] ids,bool apply){
-  if(Process.GetProcessesByName("steam").Length==0)throw new Exception("Запустите Steam и войдите в аккаунт");
-  Environment.SetEnvironmentVariable("SteamAppId","108600");
-  if(LoadLibrary(Path.Combine(game,dll))==IntPtr.Zero)throw new Exception("Проверьте steam_api64.dll в папке игры");
-  IntPtr err=Marshal.AllocHGlobal(1024);
-  try{if(SteamAPI_InitFlat(err)!=0)throw new Exception(Marshal.PtrToStringAnsi(err));}finally{Marshal.FreeHGlobal(err);}
+  ConnectSteam();
   try{
    var u=SteamAPI_SteamUGC_v021();if(u==IntPtr.Zero)throw new Exception("Steam UGC недоступен");
    var queued=new HashSet<ulong>();
@@ -263,6 +273,7 @@ partial class Launcher:Form {
  [STAThread]static int Main(string[] args){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==1&&args[0]=="--check-release")return TestUpdate();
+  if(args.Length==1&&args[0]=="--check-login")return TestUpdate(true);
   if(args.Length==2&&args[0]=="--remote-test"){
    home=Path.Combine(Path.GetTempPath(),"ElKasha-"+Guid.NewGuid());Directory.CreateDirectory(home);
    testlog=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test.log");
@@ -272,9 +283,10 @@ partial class Launcher:Form {
   Application.EnableVisualStyles();
   if(args.Length==1&&args[0]=="--preview-dialog"){PreviewDialog();return 0;}
   if(args.Length==1&&args[0]=="--audit"){
+   headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 3.2   /   Проверка установленного профиля");
+    Audit("PZ Launcher 3.3   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);
