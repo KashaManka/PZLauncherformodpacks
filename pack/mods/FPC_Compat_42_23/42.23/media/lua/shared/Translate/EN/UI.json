@@ -1,0 +1,9 @@
+{
+  "UI_EFZFMA_ShowLoadingIndicator": "Show circular loading indicator",
+  "UI_EFZFMA_RingSize": "Ring size (pct.)",
+  "UI_EFZFMA_Opacity": "Opacity (pct.)",
+  "UI_EFZFMA_OffsetX": "Horizontal offset (pct.)",
+  "UI_EFZFMA_OffsetY": "Vertical offset (pct.)",
+  "UI_EFZFMA_RingColor": "Ring color",
+  "UI_EFZFMA_QueueProgress": "Show queue progress"
+}

@@ -1,0 +1,72 @@
+<hairStyles>
+  <female>
+    <name>LongBraids</name>
+    <model>skinned\hair\kate_hair_longbraid</model>
+    <texture>F_Hair_Braids</texture>
+    <alternate category="default" style="HatLongBraided" />
+    <alternate category="Group01" style="Hat" />
+    <alternate category="Group02" style="LongBraidsG2Hat" />
+    <alternate category="Group03" style="LongBraidsG3Hat" />
+    <alternate category="Group04" style="HatLongBraided" />
+    <alternate category="Group05" style="LongBraids" />
+    <alternate category="Group06" style="Bald" />
+    <alternate category="Group07" style="HatLongBraided" />
+    <level>3</level>
+    <trimChoices>Long2</trimChoices>
+    <trimChoices>Long</trimChoices>
+    <trimChoices>Kate</trimChoices>
+  </female>
+  <female>
+    <name>LongBraids02</name>
+    <model>skinned\hair\kate_hair_longbraid02</model>
+    <texture>F_Hair_Braids</texture>
+    <alternate category="default" style="LongBraids02Hat" />
+    <alternate category="Group01" style="Hat" />
+    <alternate category="Group02" style="LongBraids02G2Hat" />
+    <alternate category="Group03" style="LongBraidsG3Hat" />
+    <alternate category="Group04" style="HatLongBraided" />
+    <alternate category="Group05" style="LongBraids02" />
+    <alternate category="Group06" style="Bald" />
+    <alternate category="Group07" style="HatLongBraided" />
+    <level>3</level>
+    <trimChoices>Long2</trimChoices>
+    <trimChoices>Long</trimChoices>
+    <trimChoices>Kate</trimChoices>
+  </female>
+  <female>
+    <name>PonyTailBraids</name>
+    <model>skinned\hair\F_Hair_PonyTailBraided</model>
+    <texture>F_Hair_Braids</texture>
+    <alternate category="default" style="PonyTailbraidedHat" />
+    <alternate category="Group01" style="Hat" />
+    <alternate category="Group02" style="PonyTailbraidedHat" />
+    <alternate category="Group03" style="Bald" />
+    <alternate category="Group04" style="PonyTailbraidedHat" />
+    <alternate category="Group05" style="PonyTailBraids" />
+    <alternate category="Group06" style="Bald" />
+    <alternate category="Group07" style="HatLongBraided" />
+    <level>3</level>
+  </female>
+  <female>
+    <name>Braids</name>
+    <model>skinned\hair\kate_hair_braided01</model>
+    <texture>F_Hair_Braids</texture>
+    <alternate category="default" style="BraidedHat" />
+    <alternate category="Group01" style="Hat" />
+    <alternate category="Group02" style="BraidedG2Hat" />
+    <alternate category="Group03" style="BraidedG3Hat" />
+    <alternate category="Group04" style="BraidedG4Hat" />
+    <alternate category="Group05" style="Braids" />
+    <alternate category="Group06" style="Bald" />
+    <alternate category="Group07" style="HatCurly" />
+    <level>2</level>
+    <trimChoices>CentrePartingLong</trimChoices>
+    <trimChoices>Grungey02</trimChoices>
+    <trimChoices>GrungeyBehindEars</trimChoices>
+    <trimChoices>MohawkFan</trimChoices>
+    <trimChoices>MohawkSpike</trimChoices>
+    <trimChoices>LibertySpikes</trimChoices>
+    <trimChoices>Buffont</trimChoices>
+    <trimChoices>GreasedBack</trimChoices>
+  </female>
+</hairStyles>

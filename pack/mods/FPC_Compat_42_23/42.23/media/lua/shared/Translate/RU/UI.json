@@ -1,0 +1,9 @@
+{
+  "UI_EFZFMA_ShowLoadingIndicator": "Показывать круговой индикатор зарядки",
+  "UI_EFZFMA_RingSize": "Размер круга (проц.)",
+  "UI_EFZFMA_Opacity": "Непрозрачность (проц.)",
+  "UI_EFZFMA_OffsetX": "Смещение по X (проц.)",
+  "UI_EFZFMA_OffsetY": "Смещение по Y (проц.)",
+  "UI_EFZFMA_RingColor": "Цвет круга",
+  "UI_EFZFMA_QueueProgress": "Показывать прогресс очереди"
+}

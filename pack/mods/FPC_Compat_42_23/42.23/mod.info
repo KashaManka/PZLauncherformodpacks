@@ -1,0 +1,9 @@
+name=FPC Compatibility Fixes for 42.23
+id=FPC_Compat_42_23
+author=FPC server configuration
+modversion=1.0.0
+versionMin=42.23.0
+versionMax=42.23.99
+require=\SKITTLE_LongTermPreservation,\BicycleMod
+loadModAfter=\SKITTLE_LongTermPreservation,\BicycleMod
+description=Targeted parser fixes for the FPC 42.23 server profile. Removes three Base self-imports, corrects the imports keyword and removes an already disabled recipe comment block. Does not suppress logging or change gameplay values.
