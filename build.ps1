@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference='Stop'
+$ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 New-Item bin,dist -ItemType Directory -Force | Out-Null
 $compiler="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -6,8 +6,8 @@ $compiler="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 if($LASTEXITCODE){throw "Icon failed"}
 if((Start-Process bin/art.exe -WindowStyle Hidden -Wait -PassThru).ExitCode){throw "Icon failed"}
 $opts='/nologo','/target:winexe','/platform:x64','/codepage:65001','/win32icon:bin/app.ico'
-& $compiler @opts /out:bin/ElKasha.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll Launcher.cs Desktop.cs Art.cs
+& $compiler @opts /out:bin/ElKasha.exe /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll Launcher.cs Desktop.cs Art.cs Prompt.cs Diagnostics.cs
 if($LASTEXITCODE){throw "Build failed"}
-& $compiler @opts /out:dist/PZLauncherSetup.exe /resource:bin/ElKasha.exe,launcher Setup.cs Art.cs
+& $compiler @opts /out:dist/PZLauncherSetup.exe /resource:bin/ElKasha.exe,launcher Setup.cs Art.cs Prompt.cs
 if($LASTEXITCODE){throw "Setup failed"}
 Copy-Item bin/ElKasha.exe dist/ElKasha.exe -Force

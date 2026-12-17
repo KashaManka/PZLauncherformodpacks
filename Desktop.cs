@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("3.0.0.0")]
+[assembly:AssemblyVersion("3.1.0.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);
@@ -24,7 +24,7 @@ partial class Launcher {
  Button B(Control parent,string text,int x,int y,int w,int h,Action click,bool primary=false){
   var b=new Button{Text=text,FlatStyle=FlatStyle.Flat,BackColor=primary?orange:panel,ForeColor=Color.White,Font=new Font("Segoe UI",primary?16:14,FontStyle.Bold,GraphicsUnit.Pixel),Cursor=Cursors.Hand};
   b.SetBounds(x,y,w,h);b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=primary?Color.Coral:Color.FromArgb(53,61,73);
-  b.Click+=(s,e)=>{try{click();}catch(Exception ex){MessageBox.Show(ex.Message);}};parent.Controls.Add(b);return b;
+  b.Click+=(s,e)=>{try{click();}catch(Exception ex){Prompt.Info(this,"Действие не выполнено",ex.Message);}};parent.Controls.Add(b);return b;
  }
  void ShowPage(int i){
   int j=0;foreach(var p in new[]{library,events,prefs}){
@@ -33,6 +33,7 @@ partial class Launcher {
   }
  }
  void Summary(){
+  if(busy)return;
   try{
    SelectSource(source.Text);
    title.Text=local?Path.GetFileNameWithoutExtension(origin):github?origin.Split('/').Last().Replace("-"," "):new Uri(origin).Host;
@@ -47,12 +48,13 @@ partial class Launcher {
    Directory.CreateDirectory(app);File.WriteAllText(config,game);
    busy=true;library.Enabled=prefs.Enabled=false;
    progress.Visible=true;status.Text=update?"Получение сборки…":"Проверка файлов…";
-   log.Clear();Print(origin);ShowPage(1);
+   log.Clear();ShowPage(1);warnings=false;outcome="";Print(update?"Обновление сборки":"Проверка профиля");Print(local?"Источник   ZIP":github?"Источник   GitHub":"Источник   HTTPS");
    await Task.Run(()=>Run(update,update));
    source.Items.Remove(origin);source.Items.Insert(0,origin);source.SelectedIndex=0;
    File.WriteAllLines(history,source.Items.Cast<string>().Take(20));
-   status.Text="Готово   /   Смотрите журнал";
-  }catch(Exception ex){status.Text="Операция прервана";Print(ex.Message);ShowPage(1);}
+   status.Text=outcome;
+   }catch(OperationCanceledException ex){status.Text=ex.Message;Print(ex.Message);ShowPage(0);}
+  catch(Exception ex){status.Text="Операция прервана";ShowPage(1);Print(ex.Message);Audit(ex.GetType().Name+" "+ex.StackTrace);}
   finally{busy=false;library.Enabled=prefs.Enabled=true;progress.Visible=false;Summary();}
  }
  Launcher(){
@@ -66,7 +68,7 @@ partial class Launcher {
   string[] names={"Библиотека","Журнал","Настройки"};
   for(int i=0;i<3;i++){int j=i;tabs[i]=B(nav,"   "+names[i],12,137+i*50,181,44,()=>ShowPage(j));tabs[i].TextAlign=ContentAlignment.MiddleLeft;}
   L(nav,"PROJECT ZOMBOID",24,534,175,26,13,Color.White,true);
-  L(nav,"Windows   /   v3.0",24,560,160,25,13,muted);
+  L(nav,"Windows   /   v3.1",24,560,160,25,13,muted);
   foreach(var p in new[]{library,events,prefs}){p.SetBounds(205,0,795,548);Controls.Add(p);}
   var hero=new Panel{BackgroundImage=Art.Sunset(),BackgroundImageLayout=ImageLayout.Stretch};
   hero.SetBounds(24,24,747,272);library.Controls.Add(hero);
@@ -87,7 +89,10 @@ partial class Launcher {
   B(library,"Папка модов",625,438,146,50,()=>{string d=Path.Combine(home,"mods");Directory.CreateDirectory(d);Process.Start(d);});
   L(events,"Журнал",26,22,500,50,29,Color.White,true);
   log.SetBounds(26,92,742,410);log.ReadOnly=true;log.Multiline=true;log.ScrollBars=ScrollBars.Vertical;log.BackColor=panel;log.ForeColor=Color.Gainsboro;log.BorderStyle=BorderStyle.None;
-  log.Text="Здесь появятся результаты установки и проверки.";events.Controls.Add(log);
+  log.Text=Previous();events.Controls.Add(log);
+  if(log.Text.Length==0)log.Text="Здесь появятся результаты установки и проверки.";
+  B(events,"Открыть логи",590,28,176,40,()=>{Directory.CreateDirectory(LogDir);Process.Start(LogDir);});
+  Audit("PZ Launcher 3.1   /   Запуск");
   L(prefs,"Настройки",26,22,550,50,29,Color.White,true);
   L(prefs,"Папка Project Zomboid в Steam",26,98,550,32,17,Color.White,true);
   path.SetBounds(26,147,560,30);path.BackColor=panel;path.ForeColor=Color.White;path.Text=File.Exists(config)?File.ReadAllText(config):Find();prefs.Controls.Add(path);
@@ -98,7 +103,7 @@ partial class Launcher {
   L(prefs,"Git нужен для закрытых репозиториев. ZombieBuddy загружает Java-модули. Подтверждайте только знакомые модули в игре.",26,320,681,62,15,muted);
   B(prefs,"Git для Windows",26,393,178,42,()=>Process.Start("https://git-scm.com/download/win"));
   B(prefs,"ZombieBuddy",217,393,167,42,()=>Process.Start("https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853"));
-  B(prefs,"Резервные копии",398,393,187,42,()=>{var d=Path.Combine(home,"ElKashaBackups");if(Directory.Exists(d))Process.Start(d);else MessageBox.Show("Копий пока нет.");});
+  B(prefs,"Резервные копии",398,393,187,42,()=>{var d=Path.Combine(home,"ElKashaBackups");if(Directory.Exists(d))Process.Start(d);else Prompt.Info(this,"Резервные копии","Копии появятся после первого изменения файлов.");});
   status=L(this,File.Exists(Path.Combine(path.Text,"ProjectZomboid64.exe"))?"●   Игра найдена в Steam":"Укажите папку игры в настройках",230,560,714,34,14,muted);
   progress.Style=ProgressBarStyle.Marquee;progress.SetBounds(230,548,742,4);progress.Visible=false;Controls.Add(progress);
   ShowPage(0);FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Дождитесь завершения операции";}};

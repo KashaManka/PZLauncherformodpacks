@@ -24,7 +24,8 @@ partial class Launcher:Form {
  static string testlog;
  static void Print(string s){
   if(testlog!=null){File.AppendAllText(testlog,s+"\r\n");return;}
-  log.Invoke(new Action(()=>log.AppendText(s+"\r\n")));
+  string line=Audit(s);
+  log.Invoke(new Action(()=>log.AppendText(line+"\r\n")));
  }
  static string Find(){
   string steam=Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath","") as string;
@@ -45,7 +46,7 @@ partial class Launcher:Form {
  static bool github;
  static void SelectSource(string input){
   local=Regex.IsMatch(input,@"^[a-zA-Z]:[\\/].+\.zip$",RegexOptions.IgnoreCase);
-  if(local){origin=Path.GetFullPath(input);web=null;cache=Path.Combine(app,Hash(System.Text.Encoding.UTF8.GetBytes(origin)));return;}
+  if(local){github=false;origin=Path.GetFullPath(input);web=null;cache=Path.Combine(app,Hash(System.Text.Encoding.UTF8.GetBytes(origin)));return;}
   Uri u;
   if(!Uri.TryCreate(input.Trim(),UriKind.Absolute,out u)||u.Scheme!="https"||u.UserInfo!=""||!u.IsDefaultPort||u.Query!=""||u.Fragment!="")throw new Exception("Нужна HTTPS-ссылка без пароля и параметров");
   github=u.Host=="github.com";
@@ -85,7 +86,7 @@ partial class Launcher:Form {
     res.Close();
     try{Download("https://api.github.com/repos/"+origin.Substring(19));throw new Exception("В открытом репозитории нет manifest.txt");}
     catch(WebException api){if(api.Response==null||((HttpWebResponse)api.Response).StatusCode!=HttpStatusCode.NotFound)throw;api.Response.Close();}
-    if(testlog==null&&MessageBox.Show("Репозиторий закрыт или адрес неверен.\n"+origin+"\nПримите приглашение владельца. Войти через GitHub с помощью Git Credential Manager? При сохранённом входе браузер не потребуется.","Доступ к сборке",MessageBoxButtons.YesNo)!=DialogResult.Yes)throw new Exception("Вход отменён");
+    if(testlog==null&&!Confirm("GitHub","Открыть закрытую сборку?","Проверьте адрес и приглашение владельца. Git Credential Manager использует сохранённый вход или откроет браузер для авторизации.","Войти в GitHub",new[]{"Репозиторий",origin.Substring(19)}))throw new OperationCanceledException("Вход отменён");
     web=null;
     Directory.CreateDirectory(cache);
     if(!Directory.Exists(repo))Git("init --bare \""+repo+"\"");
@@ -190,7 +191,7 @@ partial class Launcher:Form {
      uint state=SteamAPI_ISteamUGC_GetItemState(u,id);
      if((state&1)==0){
       if(apply&&pass==0){
-       if(SteamAPI_ISteamUGC_SubscribeItem(u,id)==0)Print("Steam отклонил запрос "+id);
+       if(SteamAPI_ISteamUGC_SubscribeItem(u,id)==0)Warn("Steam отклонил запрос "+id);
        Thread.Sleep(250);SteamAPI_RunCallbacks();
       }
       continue;
@@ -204,7 +205,7 @@ partial class Launcher:Form {
     if(!apply)break;
     Thread.Sleep(1000);
    }
-   Print("Ожидают Steam   "+string.Join(", ",ids.Where(id=>(SteamAPI_ISteamUGC_GetItemState(u,id)&61)!=5)));
+   Warn("Ожидают Steam   "+string.Join(", ",ids.Where(id=>(SteamAPI_ISteamUGC_GetItemState(u,id)&61)!=5)));
    if(apply)Print("Дождитесь окончания загрузок в Steam и нажмите «Проверить».");
   }finally{SteamAPI_Shutdown();}
  }
@@ -218,28 +219,42 @@ partial class Launcher:Form {
   var jars=files.ContainsKey("Java.txt")?Lines(TextOf(files["Java.txt"])):new string[0];
   if(ids.Length==0||ids.Length>1000||jars.Any(x=>!Safe(x.Replace('\\','/'))))throw new Exception("Ошибка списка модов");
   string ws=Path.GetFullPath(Path.Combine(game,"../../workshop/content/108600"));
-  if(install&&testlog==null&&MessageBox.Show(origin+"\nВерсия "+currentMeta[0]+" • Workshop "+ids.Length+"\nПапки для замены: "+string.Join(", ",PatchNames(files))+"\nУстановить профиль и локальные патчи с резервной копией? Доверяйте только знакомым авторам. Сборка может содержать Lua и Java.","Подтверждение",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+  int mods=Regex.Matches(TextOf(files["mods/default.txt"]),@"mod\s*=").Count;
+  var changed=Changes(files,home);
+  var patches=PatchNames(files);
+  Print("Локальные файлы   "+changed.Length+" требуют обновления");
+  if(install&&testlog==null){
+   bool same=changed.Length==0;
+   var rows=InstallRows(currentMeta[0],ids.Length,mods,same?new string[0]:patches);
+   if(!Confirm("Сборка",same?"Проверить подписки?":"Установить сборку?",
+      same?"Профиль и патчи уже совпадают. Steam подпишется на недостающие моды и поставит обновления в очередь. Локальные файлы останутся без изменений.":Explain,
+      same?"Синхронизировать":"Установить",rows))throw new OperationCanceledException("Установка отменена");
+  }
   if(install)Steam(ids,true);
   if(install){
    if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру и повторите установку");
-   Install(files,home);
+   if(changed.Length!=0)Install(files,home);
+   else Print("Файлы уже актуальны. Повторная копия не нужна.");
    Directory.CreateDirectory(cache);
    File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);
    File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);
-   Print("Установка завершена.");
+   Print("Профиль сохранён. Проверяем файлы.");
   }
   var absent=jars.Where(x=>!File.Exists(Path.Combine(ws,x))).ToList();
   Print("Java-файлы   "+(jars.Length-absent.Count)+"/"+jars.Length);
+  if(absent.Count>0)warnings=true;
   foreach(var j in absent)Print("Нет   "+Path.GetFileName(j));
   bool zb=new[]{"ZombieBuddy.jar","zbNative.dll"}.All(x=>File.Exists(Path.Combine(game,x)));
+  if(!zb&&jars.Length>0)warnings=true;
   Print(zb?"ZombieBuddy   файлы найдены, проверьте запуск в игре":"Установите ZombieBuddy по инструкции автора");
   foreach(var kv in files.Where(a=>a.Key.StartsWith("mods/"))){
    string p=Path.Combine(home,kv.Key);
-   if(!File.Exists(p)||Hash(File.ReadAllBytes(p))!=Hash(kv.Value))Print("Отсутствует или изменён   "+kv.Key);
+   if(!File.Exists(p)||Hash(File.ReadAllBytes(p))!=Hash(kv.Value))Warn("Отсутствует или изменён   "+kv.Key);
   }
   Print("Профиль сборки   "+Regex.Matches(TextOf(files["mods/default.txt"]),@"mod\s*=").Count+" модов");
   if(!install)Steam(ids,false);
-  Print("Проверка завершена. Разрешения Java подтверждаются в игре.");
+  outcome=warnings?"Нужна проверка   /   См. журнал":"Файлы и подписки проверены";
+  Print(warnings?"Проверка завершена с замечаниями.":"Проверка пройдена. Разрешения Java подтверждаются в игре.");
  }
  [STAThread]static int Main(string[] args){
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
@@ -249,7 +264,20 @@ partial class Launcher:Form {
    try{game=Find();SelectSource(args[1]);var files=ReadPack(true);Install(files,home);Install(files,home);cache=Path.Combine(home,"cache");Directory.CreateDirectory(cache);File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);Run(false,false);return 0;}
    catch(Exception e){Print(e.ToString());return 1;}
   }
-  Application.EnableVisualStyles();using(var f=new Launcher()){if(args.Length==1&&args[0]=="--preview"){f.Show();Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,f.Width,f.Height));b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview.png"));}return 0;}Application.Run(f);}return 0;
+  Application.EnableVisualStyles();
+  if(args.Length==1&&args[0]=="--preview-dialog"){PreviewDialog();return 0;}
+  if(args.Length==1&&args[0]=="--audit"){
+   try{
+    SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
+    Audit("PZ Launcher 3.1   /   Проверка установленного профиля");
+    using(var f=new Launcher()){
+     SelectSource(File.ReadLines(history).First());
+     f.CreateControl();var h=log.Handle;Run(false,false);
+    }
+    return warnings?2:0;
+   }catch(Exception e){Audit(e.ToString());return 1;}
+  }
+  using(var f=new Launcher()){if(args.Length==1&&args[0]=="--preview"){f.Show();Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,f.Width,f.Height));b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview.png"));}return 0;}Application.Run(f);}return 0;
  }
 }
 

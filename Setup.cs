@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("3.0.0.0")]
+[assembly:AssemblyVersion("3.1.0.0")]
 class Setup{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","PZLauncher");
  static string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\PZLauncher";
@@ -32,7 +32,7 @@ class Setup{
   File.Copy(Application.ExecutablePath,Uninstaller,true);
   Shortcut(menu,false);Shortcut(desktop,false);
   using(var k=Registry.CurrentUser.CreateSubKey(key)){
-   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion","3.0.0");
+   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion","3.1.0");
    k.SetValue("DisplayIcon",App);k.SetValue("InstallLocation",root);
    k.SetValue("UninstallString","\""+Uninstaller+"\" /remove");
    k.SetValue("NoModify",1);k.SetValue("NoRepair",1);
@@ -55,13 +55,13 @@ class Setup{
     Remove();if(Directory.Exists(root)||File.Exists(Link(dir)))return 3;Directory.Delete(dir);return 0;
    }
    if(arg=="/remove"||Application.ExecutablePath.Equals(Uninstaller,StringComparison.OrdinalIgnoreCase)){
-    if(MessageBox.Show("Удалить PZ Launcher и ярлыки? Моды, кеш, настройки и сохранения останутся.","PZ Launcher",MessageBoxButtons.YesNo)!=DialogResult.Yes)return 0;
+    if(!Prompt.Ask(null,"Удаление","Удалить PZ Launcher?","Удалим приложение и ярлыки. Моды, настройки, кэш и сохранения останутся на компьютере.","Удалить"))return 0;
     string tmp=Path.Combine(Path.GetTempPath(),"PZRemove-"+Guid.NewGuid()+".exe");
     File.Copy(Application.ExecutablePath,tmp);Process.Start(tmp,"/cleanup");return 0;
    }
    if(arg=="/cleanup"){
     Thread.Sleep(900);Remove();
-    MessageBox.Show("Приложение удалено.","PZ Launcher");return 0;
+    Prompt.Info(null,"Приложение удалено","Файлы игры и ваши настройки сохранены.");return 0;
    }
    if(arg=="/quiet"){Install();return 0;}
    using(var f=new Form{Text="Установка PZ Launcher",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(560,372),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,BackColor=Color.FromArgb(20,24,31),ForeColor=Color.White,Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath)}){
@@ -70,10 +70,10 @@ class Setup{
     f.Controls.Add(hero);
     f.Controls.Add(new Label{Text="Установка для текущего пользователя\r\n"+root+"\r\n\r\nЯрлыки появятся на рабочем столе и в меню «Пуск».",Location=new Point(23,183),Size=new Size(516,100),Font=new Font("Segoe UI",14,GraphicsUnit.Pixel)});
     Button b=new Button{Text="Установить и открыть",Location=new Point(24,298),Size=new Size(248,48),BackColor=Color.FromArgb(214,75,37),FlatStyle=FlatStyle.Flat,Font=new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel)};
-    b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>{try{Install();Process.Start(App);f.Close();}catch(Exception ex){MessageBox.Show(ex.Message);}};f.Controls.Add(b);
+    b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>{try{Install();Process.Start(App);f.Close();}catch(Exception ex){Prompt.Info(f,"Ошибка установки",ex.Message);}};f.Controls.Add(b);
     Application.Run(f);
    }
    return 0;
-  }catch(Exception ex){if(arg!="/test"&&arg!="/quiet")MessageBox.Show("Закройте лаунчер и повторите попытку.\n"+ex.Message);return 1;}
+  }catch(Exception ex){if(arg!="/test"&&arg!="/quiet")Prompt.Info(null,"Операция прервана","Закройте лаунчер и повторите попытку.\n"+ex.Message);return 1;}
  }
 }
