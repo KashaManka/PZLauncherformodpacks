@@ -16,7 +16,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 class Launcher:Form {
- const string patch="FPC_Compat_42_23";
+ static bool local;
  static string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Zomboid");
  static string game;
  static TextBox log=new TextBox(), path=new TextBox();
@@ -35,26 +35,70 @@ class Launcher:Form {
    dirs.Add(m.Groups[1].Value.Replace(@"\\",@"\"));
   return dirs.Select(d=>Path.GetFullPath(Path.Combine(d,"steamapps/common/ProjectZomboid"))).FirstOrDefault(d=>File.Exists(Path.Combine(d,"ProjectZomboid64.exe")))??"";
  }
- static byte[] Embedded(string name){
-  using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
-  using(var m=new MemoryStream()){s.CopyTo(m);return m.ToArray();}
- }
  static string Hash(byte[] b){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(b)).Replace("-","");}
  static string[] Lines(string s){return s.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);}
  static string TextOf(byte[] b){return System.Text.Encoding.UTF8.GetString(b).TrimStart('\uFEFF');}
- static string repo;
- static string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ElKasha","installed");
- static bool checking;
- static byte[] Source(bool remote,string name,string resource){
-  if(remote)return Fetch(name);
-  if(checking && File.Exists(Path.Combine(cache,"manifest.txt")))return File.ReadAllBytes(Path.Combine(cache,Path.GetFileName(name)));
-  return Embedded(resource);
+ static ComboBox source=new ComboBox();
+ static string app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PZLauncher");
+ static string history=Path.Combine(app,"sources.txt");
+ static string origin,repo,cache,web;
+ static bool github;
+ static void SelectSource(string input){
+  local=Regex.IsMatch(input,@"^[a-zA-Z]:[\\/].+\.zip$",RegexOptions.IgnoreCase);
+  if(local){origin=Path.GetFullPath(input);web=null;cache=Path.Combine(app,Hash(System.Text.Encoding.UTF8.GetBytes(origin)));return;}
+  Uri u;
+  if(!Uri.TryCreate(input.Trim(),UriKind.Absolute,out u)||u.Scheme!="https"||u.UserInfo!=""||!u.IsDefaultPort||u.Query!=""||u.Fragment!="")throw new Exception("Нужна HTTPS-ссылка без пароля и параметров");
+  github=u.Host=="github.com";
+  if(github){
+   string slug=Regex.Replace(u.AbsolutePath.Trim('/'),@"\.git$","");
+   if(!Regex.IsMatch(slug,@"^[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$"))throw new Exception("Укажите корень репозитория github.com/автор/сборка");
+   origin="https://github.com/"+slug;
+   web="https://raw.githubusercontent.com/"+slug+"/HEAD/";
+  }else{
+   if(!u.AbsolutePath.EndsWith("/manifest.txt",StringComparison.Ordinal))throw new Exception("Для другого хостинга нужна ссылка на manifest.txt");
+   origin=u.AbsoluteUri;web=new Uri(u,".").AbsoluteUri;
+  }
+  cache=Path.Combine(app,Hash(System.Text.Encoding.UTF8.GetBytes(origin)));
+  repo=Path.Combine(cache,"repo.git");
+ }
+ static byte[] Download(string address){
+  var req=(HttpWebRequest)WebRequest.Create(address);
+  req.UserAgent="PZLauncher/2";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
+  using(var r=(HttpWebResponse)req.GetResponse())using(var s=r.GetResponseStream())using(var m=new MemoryStream()){
+   if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("Нужна прямая ссылка на файл");
+   byte[] buf=new byte[16384];int n;
+   while((n=s.Read(buf,0,buf.Length))>0){if(m.Length+n>8388608)throw new Exception("Превышен размер пакета");m.Write(buf,0,n);}
+   return m.ToArray();
+  }
+ }
+ static byte[] Source(bool remote,string name){
+  if(!remote){
+   string file=Path.Combine(cache,Path.GetFileName(name));
+   if(!File.Exists(file))throw new Exception("Сначала установите выбранную сборку");
+   return File.ReadAllBytes(file);
+  }
+  if(web!=null){
+   try{return Download(web+name);}
+   catch(WebException e){
+    var res=e.Response as HttpWebResponse;
+    if(!github||res==null||res.StatusCode!=HttpStatusCode.NotFound||name!="manifest.txt")throw;
+    res.Close();
+    try{Download("https://api.github.com/repos/"+origin.Substring(19));throw new Exception("В открытом репозитории нет manifest.txt");}
+    catch(WebException api){if(api.Response==null||((HttpWebResponse)api.Response).StatusCode!=HttpStatusCode.NotFound)throw;api.Response.Close();}
+    if(testlog==null&&MessageBox.Show("Репозиторий закрыт или адрес неверен.\n"+origin+"\nПримите приглашение владельца. Войти через GitHub с помощью Git Credential Manager? При сохранённом входе браузер не потребуется.","Доступ к сборке",MessageBoxButtons.YesNo)!=DialogResult.Yes)throw new Exception("Вход отменён");
+    web=null;
+    Directory.CreateDirectory(cache);
+    if(!Directory.Exists(repo))Git("init --bare \""+repo+"\"");
+    Git("--git-dir=\""+repo+"\" fetch --no-tags --depth 1 "+origin+".git HEAD");
+   }
+  }
+  return Git("--git-dir=\""+repo+"\" show FETCH_HEAD:"+name);
  }
  static byte[] currentData;
  static string[] currentMeta;
  static byte[] Git(string args){
   var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Git/bin/git.exe");
-  if(!File.Exists(exe))throw new Exception("Для обновлений нужен Git for Windows. Можно установить встроенную сборку.");
+  if(!File.Exists(exe))throw new Exception("Для закрытой сборки установите Git for Windows с Git Credential Manager и повторите вход.");
   var start=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
   using(var proc=Process.Start(start))using(var m=new MemoryStream()){
    var errors=proc.StandardError.ReadToEndAsync();
@@ -65,19 +109,15 @@ class Launcher:Form {
    return m.ToArray();
   }
  }
- static byte[] Fetch(string file){
-  return Git("--git-dir=\""+repo+"\" show HEAD:"+file);
- }
  static Dictionary<string,byte[]> ReadPack(bool remote){
-  if(remote){
-   repo=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ElKasha","cache.git");
-   Directory.CreateDirectory(Path.GetDirectoryName(repo));
-   if(!Directory.Exists(repo))Git("clone --bare --depth 1 --branch main https://github.com/KashaManka/PZLauncherformodpacks.git \""+repo+"\"");
-   else Git("--git-dir=\""+repo+"\" fetch --depth 1 https://github.com/KashaManka/PZLauncherformodpacks.git +refs/heads/main:refs/heads/main");
+  byte[] imported=null;
+  if(remote&&local){
+   if(new FileInfo(origin).Length>8388608)throw new Exception("ZIP больше 8 МБ");
+   imported=File.ReadAllBytes(origin);
   }
-  var meta=Lines(TextOf(Source(remote,"manifest.txt","manifest")));
+  var meta=imported==null?Lines(TextOf(Source(remote,"manifest.txt"))):new[]{"ZIP",Hash(imported)};
   if(meta.Length!=2||!Regex.IsMatch(meta[1],"^[A-F0-9]{64}$"))throw new Exception("Ошибка manifest.txt");
-  byte[] data=Source(remote,"updates/"+meta[1]+".zip","pack");
+  byte[] data=imported??Source(remote,"updates/"+meta[1]+".zip");
   if(Hash(data)!=meta[1])throw new Exception("SHA-256 не совпадает");
   var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
   using(var zip=new ZipArchive(new MemoryStream(data),ZipArchiveMode.Read)){
@@ -86,15 +126,20 @@ class Launcher:Form {
     string k=e.FullName.Replace('\\','/');
     if(k.EndsWith("/"))continue;
     if(!Safe(k)||(total+=e.Length)>16777216)throw new Exception("Недопустимая запись "+k);
-    if(k.StartsWith("mods/") && k!="mods/default.txt" && !(k.StartsWith("mods/"+patch+"/42.23/")&&Regex.IsMatch(k,@"\.(info|txt|lua|xml|json)$")))throw new Exception(k);
+    if(k.StartsWith("mods/") && k!="mods/default.txt" && !(k.Split('/').Length>=3 && !k.Split('/')[1].Equals("default.txt",StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(k,@"\.(info|txt|lua|xml|json)$")))throw new Exception(k);
     using(var s=e.Open())using(var m=new MemoryStream()){s.CopyTo(m);files.Add(k,m.ToArray());}
    }
   }
-  if(!files.ContainsKey("mods/"+patch+"/42.23/mod.info")||!TextOf(files["mods/default.txt"]).Contains("mod = "+patch+","))throw new Exception("Нет профиля FPC");
+  if(!files.ContainsKey("mods/default.txt")||!TextOf(files["mods/default.txt"]).Contains("mod = "))throw new Exception("Нет профиля mods/default.txt");
+  foreach(string folder in PatchNames(files))
+   if(!files.Keys.Any(k=>k.StartsWith("mods/"+folder+"/")&&k.EndsWith("/mod.info")))throw new Exception("Нет mod.info для "+folder);
   currentData=data;currentMeta=meta;
-  Print((remote?"GitHub  ":checking&&File.Exists(Path.Combine(cache,"manifest.txt"))?"Установленная сборка  ":"Встроенная сборка  ")+meta[0]+"   •   SHA-256 OK");return files;
+  Print((remote?"Источник   ":"Установлено   ")+meta[0]+(local?"   •   локальный ZIP":"   •   SHA-256 OK"));return files;
  }
  static bool Safe(string s){return s.Split('/').All(x=>Regex.IsMatch(x,@"^[\w. -]+$")&&!x.EndsWith(".")&&!x.EndsWith(" "));}
+ static string[] PatchNames(Dictionary<string,byte[]> files){
+  return files.Keys.Where(k=>k.StartsWith("mods/")&&k!="mods/default.txt").Select(k=>k.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+ }
  static void Install(Dictionary<string,byte[]> files,string root){
   string dest=Path.Combine(root,"mods"),bak=Path.Combine(root,"ElKashaBackups",DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
   Directory.CreateDirectory(dest);Directory.CreateDirectory(bak);
@@ -102,17 +147,21 @@ class Launcher:Form {
   foreach(var kv in files.Where(a=>a.Key.StartsWith("mods/"))){
    string p=Path.Combine(stage,kv.Key.Substring(5));Directory.CreateDirectory(Path.GetDirectoryName(p));File.WriteAllBytes(p,kv.Value);
   }
-  string old=Path.Combine(dest,patch),profile=Path.Combine(dest,"default.txt");
-  bool moved=false,added=false,saved=false;
+  var saved=new Stack<string>();var added=new Stack<string>();
+  string profile=Path.Combine(dest,"default.txt");
+  bool moved=false;
   try{
-   if(Directory.Exists(old)){Directory.Move(old,Path.Combine(bak,patch));moved=true;}
-   if(File.Exists(profile)){File.Move(profile,Path.Combine(bak,"default.txt"));saved=true;}
-   Directory.Move(Path.Combine(stage,patch),old);added=true;
+   foreach(var p in PatchNames(files)){
+    string old=Path.Combine(dest,p);
+    if(Directory.Exists(old)){Directory.Move(old,Path.Combine(bak,p));saved.Push(p);}
+    Directory.Move(Path.Combine(stage,p),old);added.Push(p);
+   }
+   if(File.Exists(profile)){File.Move(profile,Path.Combine(bak,"default.txt"));moved=true;}
    File.Move(Path.Combine(stage,"default.txt"),profile);
   }catch{
-   if(added)Directory.Move(old,Path.Combine(stage,patch));
-   if(moved)Directory.Move(Path.Combine(bak,patch),old);
-   if(saved)File.Move(Path.Combine(bak,"default.txt"),profile);
+   if(moved)File.Move(Path.Combine(bak,"default.txt"),profile);
+   foreach(string p in added)Directory.Move(Path.Combine(dest,p),Path.Combine(stage,p));
+   foreach(string p in saved)Directory.Move(Path.Combine(bak,p),Path.Combine(dest,p));
    throw;
   }
   Print("Профиль и патч установлены. Резервная копия "+bak);
@@ -163,12 +212,13 @@ class Launcher:Form {
  static void Run(bool remote,bool install){
   if(!File.Exists(Path.Combine(game,"ProjectZomboid64.exe")))throw new Exception("Укажите папку с ProjectZomboid64.exe");
   if(install&&Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру перед установкой");
-  checking=!install&&testlog==null;
+
   var files=ReadPack(remote);
   var ids=Lines(TextOf(files["Workshop.txt"])).Select(x=>ulong.Parse(x.Split('=').Last())).Distinct().ToArray();
-  var jars=Lines(TextOf(files["Java.txt"]));
+  var jars=files.ContainsKey("Java.txt")?Lines(TextOf(files["Java.txt"])):new string[0];
   if(ids.Length==0||ids.Length>1000||jars.Any(x=>!Safe(x.Replace('\\','/'))))throw new Exception("Ошибка списка модов");
   string ws=Path.GetFullPath(Path.Combine(game,"../../workshop/content/108600"));
+  if(install&&testlog==null&&MessageBox.Show(origin+"\nВерсия "+currentMeta[0]+" • Workshop "+ids.Length+"\nПапки для замены: "+string.Join(", ",PatchNames(files))+"\nУстановить профиль и локальные патчи с резервной копией? Доверяйте только знакомым авторам. Сборка может содержать Lua и Java.","Подтверждение",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
   if(install)Steam(ids,true);
   if(install){
    if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру и повторите установку");
@@ -176,6 +226,7 @@ class Launcher:Form {
    Directory.CreateDirectory(cache);
    File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);
    File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);
+   Print("Установка завершена.");
   }
   var absent=jars.Where(x=>!File.Exists(Path.Combine(ws,x))).ToList();
   Print("Java-файлы   "+(jars.Length-absent.Count)+"/"+jars.Length);
@@ -195,33 +246,46 @@ class Launcher:Form {
   b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>action();buttons.Controls.Add(b);
  }
  async void StartJob(bool remote,bool install){
-  if(install&&MessageBox.Show("Подписаться на недостающие моды в Steam и заменить профиль и патч FPC с резервной копией? Источник — "+(remote?"GitHub main":"встроенный пакет"),"Установка",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-  game=path.Text.Trim().Trim('"');buttons.Enabled=path.Enabled=false;log.Clear();
-  try{await Task.Run(()=>Run(remote,install));}catch(Exception e){Print("Ошибка • "+e.Message);}
-  finally{buttons.Enabled=path.Enabled=true;}
+  game=path.Text.Trim().Trim('"');source.Enabled=buttons.Enabled=path.Enabled=false;log.Clear();
+  try{
+   SelectSource(source.Text);Print(origin);
+   await Task.Run(()=>Run(remote,install));
+   Directory.CreateDirectory(app);
+   source.Items.Remove(origin);source.Items.Insert(0,origin);source.SelectedIndex=0;
+   File.WriteAllLines(history,source.Items.Cast<string>().Take(20));
+  }catch(Exception e){Print("Ошибка • "+e.Message);}
+  finally{source.Enabled=buttons.Enabled=path.Enabled=true;}
  }
  Launcher(){
-  Text="El Kasha   /   Project Zomboid";ClientSize=new Size(850,525);MinimumSize=new Size(855,550);StartPosition=FormStartPosition.CenterScreen;
+  Text="El Kasha   /   Project Zomboid";ClientSize=new Size(850,635);MinimumSize=new Size(855,674);StartPosition=FormStartPosition.CenterScreen;
   BackColor=Color.FromArgb(22,26,28);ForeColor=Color.White;Font=new Font("Segoe UI",10);
   Controls.Add(new Label{Text="EL KASHA    /    SURVIVAL",Font=new Font("Segoe UI",21,FontStyle.Bold),AutoSize=true,Location=new Point(22,18)});
   Controls.Add(new Label{Text="PROJECT ZOMBOID    •    42.23.0     /     Папка игры в Steam",ForeColor=Color.Silver,AutoSize=true,Location=new Point(26,74)});
   path.SetBounds(26,102,664,30);path.Text=Find();Controls.Add(path);
   var browse=new Button{Text="Выбрать папку",FlatStyle=FlatStyle.Flat};browse.SetBounds(698,100,125,31);
   browse.Click+=(s,e)=>{using(var d=new FolderBrowserDialog())if(d.ShowDialog()==DialogResult.OK)path.Text=d.SelectedPath;};Controls.Add(browse);
-  log.SetBounds(26,152,797,258);log.ReadOnly=true;log.Multiline=true;log.ScrollBars=ScrollBars.Vertical;log.BackColor=Color.FromArgb(32,38,40);log.ForeColor=Color.Gainsboro;log.BorderStyle=BorderStyle.FixedSingle;
-  log.Text="Встроенная сборка работает без GitHub. Для обновлений нужен доступ к приватному репозиторию.\r\n\r\nЗакройте игру и запустите Steam. Установите ZombieBuddy по инструкции автора.\r\nЛаунчер не удаляет посторонние подписки и не выдаёт разрешения Java.";Controls.Add(log);
-  buttons.SetBounds(23,425,808,90);Controls.Add(buttons);
-  ButtonFor("Установить сборку",()=>StartJob(false,true),true);
-  ButtonFor("Обновить из GitHub",()=>StartJob(true,true),false);
+  Controls.Add(new Label{Text="Ссылка на сборку    /    GitHub или HTTPS manifest.txt",ForeColor=Color.Silver,AutoSize=true,Location=new Point(26,149)});
+  source.SetBounds(26,177,797,31);
+  if(File.Exists(history))source.Items.AddRange(File.ReadAllLines(history));
+  if(source.Items.Count==0)source.Items.Add("https://github.com/KashaManka/ElKasha-Modpack");
+  source.SelectedIndex=0;Controls.Add(source);
+  log.SetBounds(26,228,797,258);log.ReadOnly=true;log.Multiline=true;log.ScrollBars=ScrollBars.Vertical;log.BackColor=Color.FromArgb(32,38,40);log.ForeColor=Color.Gainsboro;log.BorderStyle=BorderStyle.FixedSingle;
+  log.Text="Вставьте ссылку или выберите сборку из списка.\r\n\r\nОткрытая сборка скачивается без входа. Для закрытой примите приглашение и установите Git for Windows с Git Credential Manager.\r\n\r\nЗакройте игру и запустите Steam. Разрешения Java подтверждаются в ZombieBuddy.";
+  buttons.SetBounds(23,498,808,124);Controls.Add(buttons);
+  ButtonFor("Установить / обновить",()=>StartJob(true,true),true);
+  ButtonFor("Выбрать ZIP",()=>{using(var d=new OpenFileDialog{Filter="Сборка ZIP|*.zip"})if(d.ShowDialog()==DialogResult.OK)source.Text=d.FileName;},false);
+  ButtonFor("Запросить доступ",()=>{try{SelectSource(source.Text);Clipboard.SetText("Пригласи меня в "+origin+". Мой ник на GitHub — @");Print("Запрос скопирован. Допиши свой ник и отправь владельцу сборки.");}catch(Exception ex){Print(ex.Message);}},false);
+  ButtonFor("Git для Windows",()=>Process.Start("https://git-scm.com/download/win"),false);
   ButtonFor("Проверить",()=>StartJob(false,false),false);
   ButtonFor("ZombieBuddy",()=>Process.Start("https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853"),false);
   ButtonFor("Играть",()=>Process.Start("steam://rungameid/108600"),false);
  }
  [STAThread]static int Main(string[] args){
-  if(args.Length==1&&(args[0]=="--test"||args[0]=="--remote-test")){
+  ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+  if(args.Length==2&&args[0]=="--remote-test"){
    home=Path.Combine(Path.GetTempPath(),"ElKasha-"+Guid.NewGuid());Directory.CreateDirectory(home);
    testlog=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test.log");
-   try{game=Find();var files=ReadPack(args[0]=="--remote-test");Install(files,home);Install(files,home);Run(false,false);return 0;}
+   try{game=Find();SelectSource(args[1]);var files=ReadPack(true);Install(files,home);Install(files,home);cache=Path.Combine(home,"cache");Directory.CreateDirectory(cache);File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);Run(false,false);return 0;}
    catch(Exception e){Print(e.ToString());return 1;}
   }
   Application.EnableVisualStyles();Application.Run(new Launcher());return 0;
