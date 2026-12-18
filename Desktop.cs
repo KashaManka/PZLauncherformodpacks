@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Drawing;
 using System.Linq;
@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("4.0.0.0")]
+[assembly:AssemblyVersion("4.0.1.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);
@@ -58,7 +58,7 @@ partial class Launcher {
    if(play){
     log.Clear();ShowPage(1);progress.Visible=true;status.Text="Запускаем игру…";
     if(!File.Exists(Path.Combine(game,"ProjectZomboid64.exe")))throw new Exception("Укажите папку игры в настройках.");
-    await Task.Run(()=>{ConnectSteam();SteamAPI_Shutdown();});
+    await Task.Run(()=>ReadyToPlay());
     if(GameRunning())throw new Exception("Игра уже запущена.");
     Preflight();
     Process.Start("steam://rungameid/108600");status.Text="Запуск передан Steam";ShowPage(6);return;
@@ -85,7 +85,7 @@ partial class Launcher {
   int row=0;
   foreach(int index in new[]{0,3,4,6,5,1,2}){int j=index;tabs[j]=B(nav,"   "+names[j],12,137+row++*50,181,44,()=>ShowPage(j));tabs[j].TextAlign=ContentAlignment.MiddleLeft;}
   L(nav,"PROJECT ZOMBOID",24,534,175,26,13,Color.White,true);
-  L(nav,"Windows   /   v4.0",24,560,160,25,13,muted);
+  L(nav,"Windows   /   v4.0.1",24,560,160,25,13,muted);
   foreach(var p in Pages){p.SetBounds(205,0,795,548);Controls.Add(p);}
   var hero=new Panel{BackgroundImage=Art.Sunset(),BackgroundImageLayout=ImageLayout.Stretch};
   hero.SetBounds(24,24,747,272);library.Controls.Add(hero);
@@ -111,7 +111,7 @@ partial class Launcher {
   B(events,"Открыть логи",590,28,176,40,()=>{Directory.CreateDirectory(LogDir);Process.Start(LogDir);});
   cancelWait=B(events,"Отменить ожидание",374,28,202,40,()=>{cancelled=true;cancelWait.Enabled=false;status.Text="Отменяем ожидание…";});
   cancelWait.Visible=false;
-  Audit("PZ Launcher 4.0   /   Запуск");
+  Audit("PZ Launcher 4.0.1   /   Запуск");
   L(prefs,"Настройки",26,22,550,50,29,Color.White,true);
   updateInfo=L(prefs,"Проверка версии при запуске",26,466,505,44,14,muted);
   updateButton=B(prefs,"Проверить версию",550,466,211,44,()=>CheckLauncher(true));

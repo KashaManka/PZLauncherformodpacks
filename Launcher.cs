@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Drawing;
@@ -23,6 +23,7 @@ partial class Launcher:Form {
 
  static string testlog;
  static void Print(string s){
+  if(worker){Console.WriteLine("L"+s);return;}
   if(testlog!=null){File.AppendAllText(testlog,s+"\r\n");return;}
   string line=Audit(s);
   log.Invoke(new Action(()=>log.AppendText(line+"\r\n")));
@@ -195,6 +196,7 @@ partial class Launcher:Form {
  [DllImport(dll)]static extern ulong SteamAPI_ISteamUGC_SubscribeItem(IntPtr u,ulong id);
  [DllImport(dll)]static extern byte SteamAPI_ISteamUGC_DownloadItem(IntPtr u,ulong id,byte priority);
  static void Steam(ulong[] ids,bool apply){
+  if(!worker){SteamWorker(ids,apply);return;}
   ConnectSteam();
   try{
    var u=SteamAPI_SteamUGC_v021();if(u==IntPtr.Zero)throw new Exception("Steam UGC недоступен");
@@ -281,6 +283,7 @@ partial class Launcher:Form {
   Print(warnings?"Проверка завершена с замечаниями.":"Проверка пройдена. Разрешения Java подтверждаются в игре.");
  }
  [STAThread]static int Main(string[] args){
+  if(args.Length==1&&args[0]=="--steam-worker")return WorkerMain();
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   if(args.Length==1&&args[0]=="--check-release")return TestUpdate();
   if(args.Length==1&&args[0]=="--check-login")return TestUpdate(true);
@@ -296,7 +299,7 @@ partial class Launcher:Form {
    headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 4.0   /   Проверка установленного профиля");
+    Audit("PZ Launcher 4.0.1   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);
