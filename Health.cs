@@ -163,7 +163,7 @@ partial class Launcher {
     output.Add("Профиль без совпадающей сборки. Поиск по локальному Workshop.");
     roots=Directory.Exists(ws)?Directory.GetDirectories(ws).Select(x=>Path.Combine(x,"mods")):new string[0];
    }
-   CheckOrder(ids,roots.Concat(new[]{Path.Combine(home,"mods")}),version==""?42023999:BuildNumber(version),output);
+   CheckOrder(ids,roots.Concat(new[]{Path.Combine(home,"mods")}),version==""?42023000:BuildNumber(version),output);
    if(files!=null&&files.ContainsKey("Java.txt")){
     output.Add("\r\nJAVA И ZOMBIEBUDDY");JavaStatus(gameDir,ws,Lines(TextOf(files["Java.txt"])),output);
    }

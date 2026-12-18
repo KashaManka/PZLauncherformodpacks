@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -38,7 +38,7 @@ partial class Launcher {
  static string[] Changes(Dictionary<string,byte[]> files,string root){
   return files.Where(a=>a.Key.StartsWith("mods/")).Where(a=>{
    var f=Path.Combine(root,a.Key);
-   return !File.Exists(f)||Hash(File.ReadAllBytes(f))!=Hash(a.Value);
+   return !ModMatches(a.Key,a.Value,root);
   }).Select(x=>x.Key).ToArray();
  }
  static bool Confirm(string section,string title,string body,string action,string[] rows){

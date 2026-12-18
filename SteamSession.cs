@@ -42,6 +42,27 @@ partial class Launcher {
     return warnings?2:0;
    }
   }catch(Exception ex){Console.WriteLine("E"+ex.Message);return 1;}
+  finally{
+   // A newly started Steam client can inherit stdout and keep it open for hours.
+   // End the protocol explicitly after Shutdown. The exit code remains authoritative.
+   Console.WriteLine("DONE");
+  }
+ }
+ static string ReadWorkerOutput(StreamReader output,Func<bool> exited){
+  string error="Не удалось подключиться к Steam";
+  while(true){
+   var read=output.ReadLineAsync();
+   while(!read.Wait(200)){
+    CancelPoint();
+    if(exited()&&!read.Wait(500))throw new IOException("Проверка Steam прервалась без ответа. Повторите проверку.");
+   }
+   var line=read.Result;
+   if(line=="DONE")return error;
+   if(line==null)throw new IOException("Процесс проверки Steam завершился без подтверждения. "+error);
+   if(line.StartsWith("W"))Waiting(line.Length==1?null:line.Substring(1));
+   if(line.StartsWith("L"))Print(line.Substring(1));
+   if(line.StartsWith("E"))error=line.Substring(1);
+  }
  }
  static void SteamWorker(ulong[] ids,bool apply){
   var start=new ProcessStartInfo(Application.ExecutablePath,"--steam-worker"){
@@ -49,19 +70,12 @@ partial class Launcher {
    StandardOutputEncoding=Encoding.UTF8
   };
   using(var proc=Process.Start(start)){
-   string error="Не удалось подключиться к Steam";
    try{
     byte[] request=Encoding.UTF8.GetBytes(game+"\n"+(apply?"apply":"check")+"\n"+string.Join(",",ids)+"\n");
     proc.StandardInput.BaseStream.Write(request,0,request.Length);proc.StandardInput.Close();
-    while(true){
-     var read=proc.StandardOutput.ReadLineAsync();
-     while(!read.Wait(200))CancelPoint();
-     var line=read.Result;if(line==null)break;
-     if(line.StartsWith("W"))Waiting(line.Length==1?null:line.Substring(1));
-     if(line.StartsWith("L"))Print(line.Substring(1));
-     if(line.StartsWith("E"))error=line.Substring(1);
-    }
-    proc.WaitForExit();CancelPoint();
+    var error=ReadWorkerOutput(proc.StandardOutput,()=>proc.HasExited);
+    if(!proc.WaitForExit(15000))throw new TimeoutException("Процесс проверки Steam не закрылся за 15 секунд.");
+    CancelPoint();
     if(proc.ExitCode==2)warnings=true;
     else if(proc.ExitCode!=0)throw new Exception(error);
    }finally{if(!proc.HasExited)proc.Kill();}

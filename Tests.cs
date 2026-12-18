@@ -14,9 +14,21 @@ class Tests {
  }
 }
 partial class Launcher {
+ sealed class HeldOutput : StreamReader {
+  readonly Queue<string> lines;
+  public HeldOutput(params string[] input):base(Stream.Null){lines=new Queue<string>(input);}
+  public override System.Threading.Tasks.Task<string> ReadLineAsync(){
+   if(lines.Count==0)throw new Exception("Read past worker completion");
+   return System.Threading.Tasks.Task.FromResult(lines.Dequeue());
+  }
+ }
  static void Assert(bool ok,string name){if(!ok)throw new Exception("FAIL "+name);Console.WriteLine("OK "+name);}
  static void Reject(Action call,string name){try{call();}catch(Exception){Assert(true,name);return;}throw new Exception("Accepted "+name);}
  public static void Tests(string zip){
+  using(var held=new HeldOutput("Etest","DONE"))
+   Assert(ReadWorkerOutput(held,()=>false)=="test","Steam completion without pipe EOF");
+  using(var empty=new StreamReader(Stream.Null))
+   Reject(()=>ReadWorkerOutput(empty,()=>true),"Steam exited before completion");
   string temp=Path.Combine(Path.GetTempPath(),"PZ-4-"+Guid.NewGuid().ToString("N"));
   Directory.CreateDirectory(temp);
   try{
@@ -37,11 +49,38 @@ partial class Launcher {
    File.WriteAllLines(Path.Combine(cache,"manifest.txt"),new[]{"42.23.0-r3",Hash(data)});
    File.WriteAllBytes(Path.Combine(cache,Hash(data)+".zip"),data);
    var files=ReadPack(false,true);
+   foreach(var rel in new[]{"models_X/Skinned/Hat.fbx","models_X/Skinned/Pants.x","textures/Gear/Boot.png","hnb-morph/pants.delta.f32","hnb-morph/index.i32"})
+    Assert(AllowedModFile("mods/Fit/42.23/media/"+rel),rel);
+   foreach(var rel in new[]{"../other.fbx","models_X/../a.fbx","models_X/CON.x","models_X/a.fbx.exe","java/Boot.jar","lua/a.png","textures/a.x","models_X/a.dll"})
+    Assert(!AllowedModFile("mods/Fit/42/media/"+rel),"blocked "+rel);
+   foreach(var ext in new[]{"fbx","x","png","i32","f32"})
+    Reject(()=>CheckAsset("test."+ext,new byte[37]),"malformed "+ext);
+   Reject(()=>CopyLimited(new MemoryStream(new byte[256]),Stream.Null,255),"stream limit");
+   Assert(JoinParts(5,i=>i==1?new byte[]{1,2,3}:new byte[]{4,5},3).SequenceEqual(new byte[]{1,2,3,4,5}),"split pack");
+   Reject(()=>JoinParts(5,i=>new byte[3],3),"wrong final part size");
+   Reject(()=>JoinParts(7,i=>new byte[2],3),"truncated first part");
+   Reject(()=>JoinParts(LocalPackLimit+1,i=>new byte[1],1),"large split pack");
    var ids=ModIds(TextOf(files["mods/default.txt"]));
    var settings=ParseSpec(files["launcher.json"],ids);
    Reject(()=>ParseSpec(utf.GetBytes(TextOf(files["launcher.json"]).Replace("\"viewpoint\"","\"../file\"")),ids),"unknown destination");
    Reject(()=>ParseSpec(utf.GetBytes(TextOf(files["launcher.json"]).Replace("\"Vanilla\"","\"-javaagent:test\"")),ids),"untrusted argument");
-   testlog=Path.Combine(temp,"test.log");Install(files,home);
+   testlog=Path.Combine(temp,"test.log");
+   var ws=Path.GetFullPath(Path.Combine(g,"../../workshop/content/108600"));
+   var raw=new Dictionary<string,byte[]>(files);
+   if(files.Keys.Any(k=>k.EndsWith(".hnb"))){
+    Reject(()=>Install(files,home),"unexpanded delta");
+    Reject(()=>PrepareModels(new Dictionary<string,byte[]>(raw),temp,true),"missing Steam original");
+    string key=raw.Keys.First(k=>k.EndsWith(".fbx.hnb"));
+    var bad=new Dictionary<string,byte[]>{{key,(byte[])raw[key].Clone()}};
+    bad[key][4]^=1;
+    Reject(()=>PrepareModels(bad,ws,true),"wrong Steam version");
+    bad[key][4]^=1;bad[key][68]^=1;
+    Reject(()=>PrepareModels(bad,ws,true),"damaged model");
+    Assert(!AllowedModFile("mods/A/42/other.lua.hnb"),"only known delta targets");
+   }
+   PrepareModels(files,ws,true);
+   Install(files,home);
+   Assert(Changes(raw,home).Length==0,"installed content matches deltas");
    foreach(var rel in new[]{"viewpoint-live.properties","Lua/ModOptions.ini","version.txt","console.txt"})File.Copy(Path.Combine(actualHome,rel),Path.Combine(home,rel));
    foreach(var a in settings.addons){
     string file=a.target=="lua"?LuaFile:VPFile;
@@ -90,7 +129,7 @@ partial class Launcher {
       f.started=DateTime.Now;f.peak=point;f.Persist(true);Assert(LastSession().Contains("Пики"),"session persistence");
      }
      if(index==5){
-      Assert(f.healthText.Text.Contains("253/253")&&f.healthText.Text.Contains("28/28"),"integrated report");
+      Assert(f.healthText.Text.Contains(ids.Length+"/"+ids.Length)&&f.healthText.Text.Contains("28/28"),"integrated report");
       Console.WriteLine(f.healthText.Text.Split(new[]{"JAVA И"},StringSplitOptions.None)[0]);
      }
      Application.DoEvents();using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"screen"+index+".png"));}

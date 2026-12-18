@@ -63,13 +63,20 @@ partial class Launcher:Form {
   cache=Path.Combine(app,Hash(System.Text.Encoding.UTF8.GetBytes(origin)));
   repo=Path.Combine(cache,"repo.git");
  }
- static byte[] Download(string address){
+ const int LocalPackLimit=256*1024*1024, RemotePackLimit=96*1024*1024, UnpackedLimit=384*1024*1024, AssetLimit=32*1024*1024;
+ static void CopyLimited(Stream src,Stream dst,long limit){
+  var buffer=new byte[65536]; int count;
+  while((count=src.Read(buffer,0,buffer.Length))>0){
+   if((limit-=count)<0)throw new InvalidDataException("Превышен размер файла сборки");
+   dst.Write(buffer,0,count);
+  }
+ }
+ static byte[] Download(string address,int limit=8388608){
   var req=(HttpWebRequest)WebRequest.Create(address);
   req.UserAgent="PZLauncher/4.0";req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=20000;
   using(var r=(HttpWebResponse)req.GetResponse())using(var s=r.GetResponseStream())using(var m=new MemoryStream()){
    if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("Нужна прямая ссылка на файл");
-   byte[] buf=new byte[16384];int n;
-   while((n=s.Read(buf,0,buf.Length))>0){if(m.Length+n>8388608)throw new Exception("Превышен размер пакета");m.Write(buf,0,n);}
+   CopyLimited(s,m,limit);
    return m.ToArray();
   }
  }
@@ -77,10 +84,11 @@ partial class Launcher:Form {
   if(!remote){
    string file=Path.Combine(cache,Path.GetFileName(name));
    if(!File.Exists(file))throw new Exception("Сначала установите выбранную сборку");
+   if(new FileInfo(file).Length>(name=="manifest.txt"?65536:LocalPackLimit))throw new InvalidDataException("Слишком большой файл в кэше");
    return File.ReadAllBytes(file);
   }
   if(web!=null){
-   try{return Download(web+name);}
+   try{return Download(web+name,name=="manifest.txt"?65536:RemotePackLimit);}
    catch(WebException e){
     var res=e.Response as HttpWebResponse;
     if(!github||res==null||res.StatusCode!=HttpStatusCode.NotFound||name!="manifest.txt")throw;
@@ -114,7 +122,10 @@ partial class Launcher:Form {
   if(!background)start.Arguments="-c credential.helper= -c credential.helper=manager "+args;
   using(var proc=Process.Start(start))using(var m=new MemoryStream()){
    var errors=proc.StandardError.ReadToEndAsync();
-   var read=proc.StandardOutput.BaseStream.CopyToAsync(m);
+    var read=Task.Run(delegate{
+     try{CopyLimited(proc.StandardOutput.BaseStream,m,RemotePackLimit);}
+     catch{try{proc.Kill();}catch{}throw;}
+    });
    var timer=Stopwatch.StartNew();
    while(!proc.WaitForExit(300)){
     if(cancellable&&cancelled){if(!proc.HasExited)proc.Kill();CancelPoint();}
@@ -129,38 +140,96 @@ partial class Launcher:Form {
    return m.ToArray();
   }
  }
+ const int PartSize=64*1024*1024;
+ static byte[] JoinParts(int length,Func<int,byte[]> read,int size){
+  if(length<1||length>LocalPackLimit||size<1||size>PartSize)throw new InvalidDataException("Неверная длина ZIP");
+  var result=new byte[length];
+  for(int at=0;at<length;at+=size){
+   byte[] part=read(at/size+1);
+   if(part.Length!=Math.Min(size,length-at))throw new InvalidDataException("Неверный размер части ZIP");
+   Buffer.BlockCopy(part,0,result,at,part.Length);
+  }
+  return result;
+ }
  static Dictionary<string,byte[]> ReadPack(bool remote,bool quiet=false){
   byte[] imported=null;
   if(remote&&local){
-   if(new FileInfo(origin).Length>8388608)throw new Exception("ZIP больше 8 МБ");
+   if(new FileInfo(origin).Length>LocalPackLimit)throw new Exception("ZIP больше 256 МиБ");
    imported=File.ReadAllBytes(origin);
   }
   var meta=imported==null?Lines(TextOf(Source(remote,"manifest.txt"))):new[]{"ZIP",Hash(imported)};
-  if(meta.Length!=2||!Regex.IsMatch(meta[1],"^[A-F0-9]{64}$"))throw new Exception("Ошибка manifest.txt");
-  byte[] data=imported??Source(remote,"updates/"+meta[1]+".zip");
+  if((meta.Length!=2&&meta.Length!=3)||!Regex.IsMatch(meta[1],"^[A-F0-9]{64}$"))throw new Exception("Ошибка manifest.txt");
+  int length=0;
+  if(meta.Length==3&&(!Regex.IsMatch(meta[2],@"^bytes=[1-9]\d{0,8}$")||!int.TryParse(meta[2].Substring(6),out length)||length>LocalPackLimit))
+    throw new InvalidDataException("Неверная длина в manifest.txt");
+  string file="updates/"+meta[1]+".zip";
+  byte[] data=imported??(remote&&length>0?JoinParts(length,delegate(int part){
+   CancelPoint();
+   if(!quiet)Print("Скачиваю часть "+part+" из "+((length+PartSize-1)/PartSize));
+   return Source(true,file+"."+part.ToString("000",System.Globalization.CultureInfo.InvariantCulture));
+  },PartSize):Source(remote,file));
+  if(length>0&&data.Length!=length)throw new InvalidDataException("Размер ZIP не совпадает с manifest.txt");
   if(Hash(data)!=meta[1])throw new Exception("SHA-256 не совпадает");
   var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
   using(var zip=new ZipArchive(new MemoryStream(data),ZipArchiveMode.Read)){
+   if(zip.Entries.Count>8192)throw new InvalidDataException("Слишком много файлов");
    long total=0;
    foreach(var e in zip.Entries){
     string k=e.FullName.Replace('\\','/');
     if(k.EndsWith("/"))continue;
-    if(!Safe(k)||(total+=e.Length)>16777216)throw new Exception("Недопустимая запись "+k);
-    if(k.StartsWith("mods/") && k!="mods/default.txt" && !(k.Split('/').Length>=3 && !k.Split('/')[1].Equals("default.txt",StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(k,@"\.(info|txt|lua|xml|json)$")))throw new Exception(k);
-    using(var s=e.Open())using(var m=new MemoryStream()){s.CopyTo(m);files.Add(k,m.ToArray());}
+    if(!Safe(k)||e.Length>AssetLimit||(total+=e.Length)>UnpackedLimit)throw new Exception("Недопустимая запись "+k);
+    if(k.StartsWith("mods/",StringComparison.OrdinalIgnoreCase)&&!AllowedModFile(k))throw new InvalidDataException(k);
+    using(var s=e.Open())using(var m=new MemoryStream((int)e.Length)){
+     CopyLimited(s,m,e.Length);
+     if(m.Length!=e.Length)throw new InvalidDataException(k);
+     var bytes=m.GetBuffer();
+     if(k.StartsWith("mods/"))CheckAsset(k,bytes);
+     files.Add(k,bytes);
+    }
    }
   }
   if(!files.ContainsKey("mods/default.txt")||!TextOf(files["mods/default.txt"]).Contains("mod = "))throw new Exception("Нет профиля mods/default.txt");
   foreach(string folder in PatchNames(files))
    if(!files.Keys.Any(k=>k.StartsWith("mods/"+folder+"/")&&k.EndsWith("/mod.info")))throw new Exception("Нет mod.info для "+folder);
+  // Retain explicitly selected local add-ons only if still enabled in this profile.
+  var keep=Path.Combine(app,"keep-local.txt");
+  if(File.Exists(keep)&&File.Exists(ProfileFile)){
+   var active=ModIds(File.ReadAllText(ProfileFile));
+   var profile=TextOf(files["mods/default.txt"]);
+   foreach(var line in File.ReadAllLines(keep)){
+    var pair=line.Split(' ');
+    if(pair.Length!=2||!pair.All(x=>Regex.IsMatch(x,@"\A[A-Za-z0-9_]+\z")))continue;
+    string anchor="    mod = "+pair[1]+",";
+    if(active.Contains(pair[0])&&Directory.Exists(Path.Combine(home,"mods",pair[0]))&&profile.Contains(anchor)&&!ModIds(profile).Contains(pair[0]))
+     profile=profile.Replace(anchor,anchor+"\n    mod = "+pair[0]+",");
+   }
+   if(profile!=TextOf(files["mods/default.txt"]))files["mods/default.txt"]=utf.GetBytes(profile);
+  }
   currentData=data;currentMeta=meta;
   if(!quiet)Print((remote?"Источник   ":"Установлено   ")+meta[0]+(local?"   •   локальный ZIP":"   •   SHA-256 OK"));return files;
  }
- static bool Safe(string s){return s.Split('/').All(x=>Regex.IsMatch(x,@"^[\w. -]+$")&&!x.EndsWith(".")&&!x.EndsWith(" "));}
+ static bool Safe(string s){return s.Split('/').All(x=>Regex.IsMatch(x,@"\A[\w. -]+\z")&&!x.EndsWith(".")&&!x.EndsWith(" ")&&!Regex.IsMatch(x,@"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)"));}
+ static bool AllowedModFile(string k){
+  if(k=="mods/default.txt"||HnbSource(k)!=null)return true;
+  var p=k.Split('/');
+  if(!Safe(k)||p.Length<3||p[0]!="mods"||p[1].Equals("default.txt",StringComparison.OrdinalIgnoreCase))return false;
+  if(Regex.IsMatch(k,@"\.(info|txt|lua|xml|json)$"))return true;
+  return Regex.IsMatch(k,@"(?i)^mods/[^/]+/(?:common|42(?:\.\d+){0,2})/media/(?:models_x/.+\.(?:fbx|x|f32|i32)|textures/.+\.png|(?:hnb[^/]*|models)/.+\.(?:f32|i32))$");
+ }
+ static void CheckAsset(string k,byte[] data){
+  string ext=Path.GetExtension(k).ToLowerInvariant();
+  if(ext==".fbx"||ext==".x"){
+   var head=System.Text.Encoding.ASCII.GetString(data,0,Math.Min(data.Length,32));
+   if(data.Length<32||!(ext==".fbx"?head.StartsWith("Kaydara FBX Binary  \0\x1a\0",StringComparison.Ordinal):Regex.IsMatch(head,@"^xof 030[23]txt 00(?:32|64)")))throw new InvalidDataException(k);
+  }
+  if(ext==".png"&&(data.Length<33||!data.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})||System.Text.Encoding.ASCII.GetString(data,12,4)!="IHDR"))throw new InvalidDataException(k);
+  if((ext==".f32"||ext==".i32")&&(data.Length==0||data.Length%4!=0))throw new InvalidDataException(k);
+ }
  static string[] PatchNames(Dictionary<string,byte[]> files){
   return files.Keys.Where(k=>k.StartsWith("mods/")&&k!="mods/default.txt").Select(k=>k.Split('/')[1]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
  }
  static void Install(Dictionary<string,byte[]> files,string root){
+  if(files.Keys.Any(k=>k.StartsWith("mods/")&&k.EndsWith(".hnb")))throw new InvalidDataException("Патчи HNB ещё не собраны");
   string dest=Path.Combine(root,"mods"),bak=Path.Combine(root,"ElKashaBackups",DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
   Directory.CreateDirectory(dest);Directory.CreateDirectory(bak);
   string stage=Path.Combine(bak,"stage");Directory.CreateDirectory(stage);
@@ -252,7 +321,9 @@ partial class Launcher:Form {
       same?"Синхронизировать":"Установить",rows))throw new OperationCanceledException("Установка отменена");
   }
   if(install)Steam(ids,true);
+  if(install && files.Keys.Any(k=>k.EndsWith(".hnb")))PrepareModels(files,ws);
   if(install){
+   Print("Проверка Steam завершена. Сохраняем профиль и локальные патчи…");
    if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру и повторите установку");
    if(changed.Length!=0)Install(files,home);
    else Print("Файлы уже актуальны. Повторная копия не нужна.");
@@ -270,12 +341,12 @@ partial class Launcher:Form {
   Print(zb?"ZombieBuddy   файлы найдены, проверьте запуск в игре":"Установите ZombieBuddy по инструкции автора");
   foreach(var kv in files.Where(a=>a.Key.StartsWith("mods/"))){
    string p=Path.Combine(home,kv.Key);
-   if(!File.Exists(p)||Hash(File.ReadAllBytes(p))!=Hash(kv.Value))Warn("Отсутствует или изменён   "+kv.Key);
+   if(!ModMatches(kv.Key,kv.Value,home))Warn("Отсутствует или изменён   "+kv.Key);
   }
   Print("Профиль сборки   "+Regex.Matches(TextOf(files["mods/default.txt"]),@"mod\s*=").Count+" модов");
   var notes=new List<string>();
   var version=Path.Combine(home,"version.txt");
-  var build=File.Exists(version)?BuildNumber(File.ReadAllText(version)):42023999;
+  var build=File.Exists(version)?BuildNumber(File.ReadAllText(version)):42023000;
   if(CheckOrder(ModIds(TextOf(files["mods/default.txt"])),ids.Select(id=>Path.Combine(ws,id.ToString(),"mods")).Concat(new[]{Path.Combine(home,"mods")}),build,notes)>0)warnings=true;
   foreach(var note in notes)Print(note);
   if(!install)Steam(ids,false);
@@ -290,7 +361,7 @@ partial class Launcher:Form {
   if(args.Length==2&&args[0]=="--remote-test"){
    home=Path.Combine(Path.GetTempPath(),"ElKasha-"+Guid.NewGuid());Directory.CreateDirectory(home);
    testlog=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test.log");
-   try{game=Find();SelectSource(args[1]);var files=ReadPack(true);Install(files,home);Install(files,home);cache=Path.Combine(home,"cache");Directory.CreateDirectory(cache);File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);Run(false,false);return 0;}
+   try{game=Find();SelectSource(args[1]);var files=ReadPack(true);PrepareModels(files,Path.GetFullPath(Path.Combine(game,"../../workshop/content/108600")));Install(files,home);Install(files,home);cache=Path.Combine(home,"cache");Directory.CreateDirectory(cache);File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);Run(false,false);return 0;}
    catch(Exception e){Print(e.ToString());return 1;}
   }
   Application.EnableVisualStyles();
@@ -299,7 +370,7 @@ partial class Launcher:Form {
    headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 4.0.1   /   Проверка установленного профиля");
+    Audit("PZ Launcher 4.2.0   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);
