@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("4.2.1.0")]
+[assembly:AssemblyVersion("4.2.2.0")]
 class Setup{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","PZLauncher");
  static string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\PZLauncher";
@@ -25,18 +25,62 @@ class Setup{
  }
  static void Install(){
   Directory.CreateDirectory(root);
-  string next=App+".new";
-  using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("launcher"))
-  using(var dst=File.Create(next))src.CopyTo(dst);
-  if(File.Exists(App))File.Replace(next,App,null);else File.Move(next,App);
+  string next=App+"."+Guid.NewGuid().ToString("N")+".new";
+  try{
+   using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("launcher"))
+   using(var dst=File.Create(next))src.CopyTo(dst);
+   if(File.Exists(App))File.Replace(next,App,null);else File.Move(next,App);
+  }finally{if(File.Exists(next))File.Delete(next);}
   File.Copy(Application.ExecutablePath,Uninstaller,true);
   Shortcut(menu,false);Shortcut(desktop,false);
   using(var k=Registry.CurrentUser.CreateSubKey(key)){
-   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion","4.2.1");
+   k.SetValue("DisplayName","PZ Launcher");k.SetValue("DisplayVersion",Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
    k.SetValue("DisplayIcon",App);k.SetValue("InstallLocation",root);
    k.SetValue("UninstallString","\""+Uninstaller+"\" /remove");
    k.SetValue("NoModify",1);k.SetValue("NoRepair",1);
   }
+ }
+ static void UpdateAndLaunch(Action launch){
+  string suffix="."+Guid.NewGuid().ToString("N")+".bak";
+  string[] paths={App,Uninstaller};
+  bool installed=File.Exists(App);
+  object version=Registry.GetValue(@"HKEY_CURRENT_USER\"+key,"DisplayVersion",null);
+  foreach(string path in paths)if(File.Exists(path))File.Copy(path,path+suffix);
+  try{
+   Install();
+   if(AssemblyName.GetAssemblyName(App).Version!=Assembly.GetExecutingAssembly().GetName().Version)
+    throw new InvalidDataException("Не совпадает версия установленного лаунчера.");
+   launch();
+  }catch{
+   foreach(string path in paths){
+    if(File.Exists(path+suffix)){
+     if(File.Exists(path))File.Replace(path+suffix,path,null);else File.Move(path+suffix,path);
+    }else if(!installed&&File.Exists(path))File.Delete(path);
+   }
+   if(version!=null)Registry.SetValue(@"HKEY_CURRENT_USER\"+key,"DisplayVersion",version);
+   throw;
+  }
+  foreach(string path in paths)try{File.Delete(path+suffix);}catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ static int Update(string[] args){
+  int pid;
+  const string prefix=@"Local\PZLauncherUpdate-";
+  Guid nonce;
+  if(args.Length!=3||!int.TryParse(args[1],out pid)||pid<=0||
+     !args[2].StartsWith(prefix,StringComparison.Ordinal)||
+     !Guid.TryParseExact(args[2].Substring(prefix.Length),"N",out nonce))return 2;
+  using(var ready=EventWaitHandle.OpenExisting(args[2]))
+  using(var parent=Process.GetProcessById(pid)){
+   if(parent.Handle==IntPtr.Zero||parent.HasExited)return 3;
+   ready.Set();
+   if(!parent.WaitForExit(30000))throw new IOException("Лаунчер не завершил работу за 30 секунд.");
+  }
+  UpdateAndLaunch(delegate{
+   using(var next=Process.Start(new ProcessStartInfo(App,"--updated"){UseShellExecute=false,WorkingDirectory=root})){
+    if(next==null)throw new IOException("Не удалось открыть лаунчер.");
+   }
+  });
+  return 0;
  }
  static void Remove(){
   File.Delete(App);File.Delete(Uninstaller);
@@ -52,8 +96,15 @@ class Setup{
     string dir=Path.Combine(Path.GetTempPath(),"PZSetup-"+Guid.NewGuid());Directory.CreateDirectory(dir);
     root=Path.Combine(dir,"App");menu=desktop=dir;key=@"Software\PZLauncherTest-"+Guid.NewGuid();
     Install();Install();if(!File.Exists(Link(dir))||!File.Exists(App))return 2;
+    File.WriteAllText(App,"old version");
+    try{UpdateAndLaunch(delegate{throw new IOException("restart test");});return 4;}
+    catch(IOException){if(File.ReadAllText(App)!="old version")return 5;}
+    bool started=false;
+    UpdateAndLaunch(delegate{started=true;});
+    if(!started||Directory.GetFiles(root,"*.bak").Length!=0)return 6;
     Remove();if(Directory.Exists(root)||File.Exists(Link(dir)))return 3;Directory.Delete(dir);return 0;
    }
+   if(args.Length>0&&args[0]=="/update")return Update(args);
    if(arg=="/remove"||Application.ExecutablePath.Equals(Uninstaller,StringComparison.OrdinalIgnoreCase)){
     if(!Prompt.Ask(null,"Удаление","Удалить PZ Launcher?","Удалим приложение и ярлыки. Моды, настройки, кэш и сохранения останутся на компьютере.","Удалить"))return 0;
     string tmp=Path.Combine(Path.GetTempPath(),"PZRemove-"+Guid.NewGuid()+".exe");

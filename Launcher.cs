@@ -387,7 +387,7 @@ partial class Launcher:Form {
    headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 4.2.1   /   Проверка установленного профиля");
+    Audit("PZ Launcher "+Current.ToString(3)+"   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);

@@ -128,6 +128,11 @@ partial class Launcher {
    Assert(healthReport.Contains("Переполнение")&&!healthReport.Contains("127.")&&!healthReport.Contains("BakedPoses"),"log classification and privacy");
    using(var f=new Launcher()){
     f.Show();Application.DoEvents();
+    source.Items.Add("https://github.com/example/test-pack");
+    source.SelectedIndex=source.Items.Count-1;RememberSelection();
+    Assert(File.ReadAllLines(history).SequenceEqual(new[]{source.Text,defaultUrl}),"retain selected pack after update");
+    source.SelectedIndex=0;RememberSelection();
+    Reject(()=>HandOff(zip,new string('0',64)),"reject altered installer before starting it");
     foreach(int index in new[]{3,4,6,5}){
      f.ShowPage(index);
      var watch=Stopwatch.StartNew();

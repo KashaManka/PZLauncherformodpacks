@@ -7,13 +7,15 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Threading;
+using System.Linq;
 using System.Windows.Forms;
 
 partial class Launcher {
  const string ReleaseRepo="KashaManka/PZLauncherformodpacks";
  const string RawRelease="https://raw.githubusercontent.com/"+ReleaseRepo+"/main/dist/";
  static readonly Version Current=Assembly.GetExecutingAssembly().GetName().Version;
- static readonly string UpdateDir=Path.Combine(app,"LauncherUpdates");
+ static string UpdateDir{get{return Path.Combine(app,"LauncherUpdates");}}
  bool checking;
  Button updateButton;
  Label updateInfo;
@@ -67,11 +69,44 @@ partial class Launcher {
   File.WriteAllBytes(exe,bytes);
   if(Hash(File.ReadAllBytes(exe))!=release.Digest||FileVersionInfo.GetVersionInfo(exe).FileVersion!=release.Version.ToString())
    throw new InvalidDataException("Версия установщика не соответствует выпуску.");
-  return folder;
+  return exe;
+ }
+
+ // Do not exit until the verified installer has a handle to this exact process.
+ static void HandOff(string exe,string digest){
+  string name=@"Local\PZLauncherUpdate-"+Guid.NewGuid().ToString("N");
+  using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,name))
+  using(var parent=Process.GetCurrentProcess())
+  using(var held=File.Open(exe,FileMode.Open,FileAccess.Read,FileShare.Read)){
+   if(FileDigest(exe)!=digest)throw new InvalidDataException("Установщик изменился после проверки.");
+   var start=new ProcessStartInfo(exe,"/update "+parent.Id+" "+name){
+    UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)
+   };
+   using(var child=Process.Start(start)){
+    for(int i=0;i<150;i++){
+     if(ready.WaitOne(100))return;
+     if(child.HasExited)break;
+    }
+   }
+   throw new IOException("Установщик не подтвердил запуск. Попробуйте ещё раз.");
+  }
+ }
+
+ static void RememberSelection(){
+  if(source.SelectedIndex<0)return;
+  var items=new[]{source.Text}.Concat(source.Items.Cast<string>())
+    .Distinct(StringComparer.Ordinal).Take(20).ToArray();
+  Directory.CreateDirectory(app);
+  string tmp=history+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   File.WriteAllLines(tmp,items);
+   if(File.Exists(history))File.Replace(tmp,history,null);else File.Move(tmp,history);
+  }finally{if(File.Exists(tmp))File.Delete(tmp);}
  }
 
  async void CheckLauncher(bool manual){
   if(checking||busy)return;
+  bool applying=false;
   checking=true;updateButton.Enabled=false;
   updateInfo.Text="Проверяем обновления программы…";
   try{
@@ -92,20 +127,30 @@ partial class Launcher {
    updateInfo.Text=newer?"Доступна версия "+latest.Version.ToString(3):"Установлена актуальная версия "+Current.ToString(3);
    Audit("Лаунчер   "+Current+"   GitHub   "+latest.Version+"   Подпись проверена");
    if(!newer)return;
-   while(busy&&!IsDisposed)await Task.Delay(500);
+   while((busy||scanning)&&!IsDisposed)await Task.Delay(500);
    if(IsDisposed||Disposing)return;
    if(!Prompt.Ask(this,"Обновление программы","Обновить PZ Launcher?",
-    "Сохраним проверенный установщик и откроем его папку. Закройте лаунчер и запустите PZLauncherSetup.exe. Моды и подписки Steam останутся без изменений.",
-    "Скачать",new[]{"Установлено",Current.ToString(3),"Новая версия",latest.Version.ToString(3)}))return;
-   updateInfo.Text="Проверяем установщик…";
-   var folder=await Task.Run(()=>Prepare(latest));
+    "Лаунчер скачает обновление, проверит подпись и автоматически перезапустится. Выбранная сборка, моды и настройки сохранятся.",
+    "Обновить",new[]{"Установлено",Current.ToString(3),"Новая версия",latest.Version.ToString(3)}))return;
+   applying=true;busy=true;Enabled=false;
+   updateInfo.Text=status.Text="Скачиваем и проверяем обновление…";
+   var exe=await Task.Run(()=>Prepare(latest));
    if(IsDisposed||Disposing)return;
    Audit("Получен проверенный установщик "+latest.Version);
-   updateInfo.Text="Закройте лаунчер и запустите PZLauncherSetup.exe";
-   if(!busy)status.Text=updateInfo.Text;
-   Process.Start("explorer.exe","\""+folder+"\"");
+   RememberSelection();
+   updateInfo.Text=status.Text="Устанавливаем обновление и перезапускаем лаунчер…";
+   await Task.Run(()=>HandOff(exe,latest.Digest));
+   Audit("Установщик готов. Перезапуск лаунчера.");
+   busy=false;Close();
   }catch(Exception ex){
    if(IsDisposed||Disposing)return;
+   if(applying){
+    busy=false;Enabled=true;
+    Audit("Ошибка установки обновления   "+ex.Message);
+    updateInfo.Text=status.Text="Обновление не установлено";
+    Prompt.Info(this,"Не удалось обновить лаунчер",ex.Message+"\nТекущая версия остаётся открытой.");
+    return;
+   }
    string message=ex is InvalidDataException?ex.Message:
     "Проверьте сеть, Git for Windows и доступ к "+ReleaseRepo+". Для входа нажмите «Проверить версию» в настройках.";
    updateInfo.Text="Нет доступа к обновлениям. Проверьте вход в GitHub.";
