@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("4.2.2.0")]
+[assembly:AssemblyVersion("4.2.3.0")]
 class Setup{
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","PZLauncher");
  static string key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\PZLauncher";

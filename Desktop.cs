@@ -6,7 +6,7 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Reflection;
-[assembly:AssemblyVersion("4.2.2.0")]
+[assembly:AssemblyVersion("4.2.3.0")]
 [assembly:AssemblyProduct("PZ Launcher")]
 partial class Launcher {
  readonly Color bg=Color.FromArgb(18,21,27),panel=Color.FromArgb(30,35,44),muted=Color.FromArgb(172,181,194),orange=Color.FromArgb(234,87,42);

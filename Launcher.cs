@@ -210,7 +210,7 @@ partial class Launcher:Form {
  }
  static bool Safe(string s){return s.Split('/').All(x=>Regex.IsMatch(x,@"\A[\w. -]+\z")&&!x.EndsWith(".")&&!x.EndsWith(" ")&&!Regex.IsMatch(x,@"(?i)^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)"));}
  static bool AllowedModFile(string k){
-  if(k=="mods/default.txt"||HnbSource(k)!=null)return true;
+  if(k=="mods/default.txt"||HnbSource(k)!=null||WardrobeFile(k))return true;
   var p=k.Split('/');
   if(!Safe(k)||p.Length<3||p[0]!="mods"||p[1].Equals("default.txt",StringComparison.OrdinalIgnoreCase))return false;
   if(Regex.IsMatch(k,@"\.(info|txt|lua|xml|json)$"))return true;

@@ -9,6 +9,26 @@ using System.Text.RegularExpressions;
 
 partial class Launcher {
  const int Edge=2048, Header=68;
+ const string Wardrobe="mods/HNB_Fit_WardrobeXS/42.23/media/models_X/";
+ // A pack may select a known Workshop root, never an arbitrary input path.
+ static readonly Dictionary<uint,string> WardrobeRoots=new Dictionary<uint,string>{
+  {3847096380,"More Accurate Army Gear/42"},
+  {3828760645,"DetailedModelsGloves/42"},
+  {3795098913,"RandomSneakers/common"},
+  {3817841172,"BlackDivisionGear/common"},
+  {3411888105,"Frockin Splendor! Vol.2/common"},
+  {3431256608,"Frockin Splendor! Vol.3/common"},
+  {3475347500,"Frockin Splendor! Vol.4/common"},
+  {3635394848,"Frockin Splendor! Vol.5/common"},
+  {3798149669,"Frockin Splendor! Vol.6/common"},
+  {3453676250,"Frockin Shirts n Ties/common"},
+  {3538760023,"Frockin Wiseguys/common"},
+  {3736813592,"Frockin Stompers!/common"}
+ };
+ static bool WardrobeFile(string k){
+  return k.StartsWith(Wardrobe,StringComparison.Ordinal)&&Safe(k)&&
+    Regex.IsMatch(k.Substring(Wardrobe.Length),@"\A(?i:skinned|static)/.+\.(?i:x|fbx)\.hnb\z");
+ }
  static string HnbSource(string k){
   const string mask="mods/HNB_Fit_Masks/42.23/media/models_X/Skinned/Clothes/Hat/";
   const string stocking="mods/HNB_Fit_Stockings/42.23/media/textures/TombStockings/";
@@ -64,7 +84,16 @@ partial class Launcher {
    if(!quiet){CancelPoint();if(done%20==0)Print("Подгонка HNB   "+done+" / "+keys.Length);}
    string src=HnbSource(k),dest=k.Substring(0,k.Length-4);
    var delta=files[k];
-   if(src==null||delta.Length<=Header||BitConverter.ToInt32(delta,0)!=0x31424E48||files.ContainsKey(dest))throw new InvalidDataException(k);
+   int offset=Header;
+   if(WardrobeFile(k)){
+    offset+=4;
+    if(delta.Length<=offset||BitConverter.ToInt32(delta,0)!=0x32424E48)throw new InvalidDataException(k);
+    uint id=BitConverter.ToUInt32(delta,Header);
+    string root;
+    if(!WardrobeRoots.TryGetValue(id,out root))throw new InvalidDataException(k);
+    src=id.ToString(System.Globalization.CultureInfo.InvariantCulture)+"/mods/"+root+"/media/models_X/"+dest.Substring(Wardrobe.Length);
+   }else if(src==null||delta.Length<=Header||BitConverter.ToInt32(delta,0)!=0x31424E48)throw new InvalidDataException(k);
+   if(files.ContainsKey(dest))throw new InvalidDataException(k);
    var file=new FileInfo(Path.Combine(ws,src));
    if(!file.Exists||file.Length<32||file.Length>AssetLimit)throw new IOException("Дождитесь загрузки в Steam и повторите установку. Нет оригинала "+src);
    var original=File.ReadAllBytes(file.FullName);
@@ -73,8 +102,8 @@ partial class Launcher {
    byte[] result;
    if(dest.EndsWith(".png"))result=ImagePixels(original,delta);
    else{
-    result=new byte[delta.Length-Header];
-    for(int i=0;i<result.Length;i++)result[i]=(byte)(original[i%original.Length]^delta[i+Header]);
+    result=new byte[delta.Length-offset];
+    for(int i=0;i<result.Length;i++)result[i]=(byte)(original[i%original.Length]^delta[i+offset]);
     if(!DeltaHash(delta,36,result))throw new InvalidDataException(dest);
    }
    if(result.Length>AssetLimit||(size+=result.Length-delta.Length)>UnpackedLimit)throw new InvalidDataException("Размер HNB");

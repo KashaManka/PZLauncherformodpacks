@@ -92,6 +92,17 @@ partial class Launcher {
     bad[key][4]^=1;bad[key][68]^=1;
     Reject(()=>PrepareModels(bad,ws,true),"damaged model");
     Assert(!AllowedModFile("mods/A/42/other.lua.hnb"),"only known delta targets");
+    Assert(!AllowedModFile(Wardrobe+"Skinned/../a.x.hnb")&&!AllowedModFile(Wardrobe+"Static/a.dll.hnb"),"wardrobe containment");
+    var wk=raw.Keys.FirstOrDefault(WardrobeFile);
+    if(wk!=null){
+     var invalid=new Dictionary<string,byte[]>{{wk,(byte[])raw[wk].Clone()}};
+     Array.Clear(invalid[wk],68,4);
+     Reject(()=>PrepareModels(invalid,ws,true),"unknown wardrobe source");
+     invalid[wk]=new byte[68];
+     Reject(()=>PrepareModels(invalid,ws,true),"truncated HNB2");
+     invalid[wk]=(byte[])raw[wk].Clone();invalid[wk][72]^=1;
+     Reject(()=>PrepareModels(invalid,ws,true),"corrupted HNB2");
+    }
    }
    PrepareModels(files,ws,true);
    Install(files,home);
