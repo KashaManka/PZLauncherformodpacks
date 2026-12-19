@@ -66,6 +66,21 @@ partial class Launcher {
    Reject(()=>ParseSpec(utf.GetBytes(TextOf(files["launcher.json"]).Replace("\"Vanilla\"","\"-javaagent:test\"")),ids),"untrusted argument");
    testlog=Path.Combine(temp,"test.log");
    var ws=Path.GetFullPath(Path.Combine(g,"../../workshop/content/108600"));
+   var clean=Path.Combine(temp,"game path with spaces");
+   Directory.CreateDirectory(clean);
+   var config=Path.Combine(clean,"ProjectZomboid64.json");
+   string vanilla="{\"vmArgs\":[\"-Xmx3072m\",\"-Dzomboid.steam=1\"],\"windows\":{\"vmArgs\":[\"-XX:+UseG1GC\"]}}";
+   File.WriteAllText(config,vanilla);
+   File.WriteAllBytes(Path.Combine(clean,"ProjectZomboid64.exe"),new byte[0]);
+   Assert(!LoaderReady(clean),"clean game missing ZombieBuddy");
+   Reject(()=>InstallLoader(clean,temp),"missing loader files");
+   InstallLoader(clean,ws);
+   var enabled=ConfigText(config);
+   Assert(LoaderReady(clean)&&ArgsOf(enabled).SequenceEqual(new[]{NativeArg,"-Xmx3072m","-Dzomboid.steam=1"})&&enabled.Contains("UseG1GC"),"normal launch and VM options");
+   Assert(Directory.GetFiles(BackupPath(config)).Any(x=>ConfigText(x)==vanilla),"launcher json backup");
+   Assert(EnableNative(enabled)==enabled&&EnableNative(enabled.Replace(NativeArg,NativeArg+"=verbosity=1")).Contains("verbosity=1"),"agent idempotence");
+   Reject(()=>EnableNative(enabled.Replace(NativeArg,NativeArg+"\",\""+NativeArg)),"duplicate loader");
+   Assert(!File.Exists(Path.Combine(clean,"chadboot","ChadBoot.jar")),"ChadBoot approval left to player");
    var raw=new Dictionary<string,byte[]>(files);
    if(files.Keys.Any(k=>k.EndsWith(".hnb"))){
     Reject(()=>Install(files,home),"unexpanded delta");
@@ -80,6 +95,17 @@ partial class Launcher {
    }
    PrepareModels(files,ws,true);
    Install(files,home);
+   const string emptyProfile="VERSION = 1,\r\n\r\nmods\r\n{\r\n}\r\n\r\nmaps\r\n{\r\n}\r\n";
+   File.WriteAllText(ProfileFile,emptyProfile,utf);
+   Assert(new FileInfo(ProfileFile).Length==42,"empty PZ profile fixture");
+   RestoreEmptyProfile(emptyProfile,files["mods/default.txt"]);
+   Assert(ModIds(ConfigText(ProfileFile)).SequenceEqual(ids),"repair empty profile, full order");
+   Reject(()=>RestoreEmptyProfile(emptyProfile,files["mods/default.txt"]),"concurrent profile edit");
+   Reject(()=>RestoreEmptyProfile(ConfigText(ProfileFile),files["mods/default.txt"]),"never auto-replace populated profile");
+   var marker=Path.Combine(home,"mods",Reset42);
+   Assert(File.Exists(marker)&&new FileInfo(marker).Length==81,"protect Build 42 first launch");
+   File.WriteAllText(marker,"existing");MarkBuild42(Path.GetDirectoryName(marker));
+   Assert(File.ReadAllText(marker)=="existing","keep existing marker");
    Assert(Changes(raw,home).Length==0,"installed content matches deltas");
    foreach(var rel in new[]{"viewpoint-live.properties","Lua/ModOptions.ini","version.txt","console.txt"})File.Copy(Path.Combine(actualHome,rel),Path.Combine(home,rel));
    foreach(var a in settings.addons){

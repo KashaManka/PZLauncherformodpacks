@@ -238,7 +238,7 @@ partial class Launcher:Form {
   }
   var saved=new Stack<string>();var added=new Stack<string>();
   string profile=Path.Combine(dest,"default.txt");
-  bool moved=false;
+  bool moved=false,written=false;
   try{
    foreach(var p in PatchNames(files)){
     string old=Path.Combine(dest,p);
@@ -246,8 +246,10 @@ partial class Launcher:Form {
     Directory.Move(Path.Combine(stage,p),old);added.Push(p);
    }
    if(File.Exists(profile)){File.Move(profile,Path.Combine(bak,"default.txt"));moved=true;}
-   File.Move(Path.Combine(stage,"default.txt"),profile);
+   File.Move(Path.Combine(stage,"default.txt"),profile);written=true;
+   if(UsesBuddy(files["mods/default.txt"]))MarkBuild42(dest);
   }catch{
+   if(written)File.Move(profile,Path.Combine(stage,"default.txt"));
    if(moved)File.Move(Path.Combine(bak,"default.txt"),profile);
    foreach(string p in added)Directory.Move(Path.Combine(dest,p),Path.Combine(stage,p));
    foreach(string p in saved)Directory.Move(Path.Combine(bak,p),Path.Combine(dest,p));
@@ -270,7 +272,7 @@ partial class Launcher:Form {
   try{
    var u=SteamAPI_SteamUGC_v021();if(u==IntPtr.Zero)throw new Exception("Steam UGC недоступен");
    var queued=new HashSet<ulong>();
-   for(int pass=0;pass<=(apply?60:0);pass++){
+   for(int pass=0;pass<=(apply?1800:0);pass++){
     SteamAPI_RunCallbacks();int sub=0,ready=0;
     foreach(var id in ids){
      uint state=SteamAPI_ISteamUGC_GetItemState(u,id);
@@ -286,12 +288,13 @@ partial class Launcher:Form {
      else if(apply&&(state&48)==0&&queued.Add(id))SteamAPI_ISteamUGC_DownloadItem(u,id,0);
     }
     if(pass%10==0||ready==ids.Length)Print("Steam   подписки "+sub+"/"+ids.Length+"   •   готовы "+ready+"/"+ids.Length);
-    if(ready==ids.Length)return;
+    if(ready==ids.Length){if(apply)Waiting(null);return;}
+    if(apply&&pass%10==0)Waiting("Загрузка Steam   "+ready+" / "+ids.Length+"   •   ждём все файлы");
     if(!apply)break;
     Thread.Sleep(1000);
    }
-   Warn("Ожидают Steam   "+string.Join(", ",ids.Where(id=>(SteamAPI_ISteamUGC_GetItemState(u,id)&61)!=5)));
-   if(apply)Print("Дождитесь окончания загрузок в Steam и нажмите «Проверить».");
+   Warn("Ожидают Steam (первые 10)   "+string.Join(", ",ids.Where(id=>(SteamAPI_ISteamUGC_GetItemState(u,id)&61)!=5).Take(10)));
+   if(apply)throw new TimeoutException("Steam ещё загружает моды. Профиль сохранён без изменений. После загрузки повторите установку.");
   }finally{SteamAPI_Shutdown();}
  }
 
@@ -317,16 +320,26 @@ partial class Launcher:Form {
    bool same=changed.Length==0;
    var rows=InstallRows(currentMeta[0],ids.Length,mods,same?new string[0]:patches);
    if(!Confirm("Сборка",same?"Проверить подписки?":"Установить сборку?",
-      same?"Профиль и патчи уже совпадают. Steam подпишется на недостающие моды и поставит обновления в очередь. Локальные файлы останутся без изменений.":Explain,
+      same?"Профиль и патчи уже совпадают. Дождёмся загрузок Steam и проверим запуск. Для установки ZombieBuddy появится отдельный запрос.":Explain,
       same?"Синхронизировать":"Установить",rows))throw new OperationCanceledException("Установка отменена");
   }
-  if(install)Steam(ids,true);
+  bool buddy=UsesBuddy(files["mods/default.txt"]);
+  if(install){
+   Steam(ids,true);
+   if(buddy){
+    if(!ids.Contains(BuddyItem))throw new IOException("В профиле нет подписки на ZombieBuddy.");
+    var missing=jars.FirstOrDefault(x=>!File.Exists(Path.Combine(ws,x)));
+    if(missing!=null)throw new IOException("Не найден "+Path.GetFileName(missing)+". Проверьте папку игры и загрузки Steam.");
+    EnsureLoader(ws);
+   }
+  }
   if(install && files.Keys.Any(k=>k.EndsWith(".hnb")))PrepareModels(files,ws);
   if(install){
    Print("Проверка Steam завершена. Сохраняем профиль и локальные патчи…");
    if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("ProjectZomboid",StringComparison.OrdinalIgnoreCase)))throw new Exception("Закройте игру и повторите установку");
    if(changed.Length!=0)Install(files,home);
    else Print("Файлы уже актуальны. Повторная копия не нужна.");
+   if(buddy)MarkBuild42(Path.Combine(home,"mods"));
    Directory.CreateDirectory(cache);
    File.WriteAllBytes(Path.Combine(cache,currentMeta[1]+".zip"),currentData);
    File.WriteAllLines(Path.Combine(cache,"manifest.txt"),currentMeta);
@@ -336,9 +349,13 @@ partial class Launcher:Form {
   Print("Java-файлы   "+(jars.Length-absent.Count)+"/"+jars.Length);
   if(absent.Count>0)warnings=true;
   foreach(var j in absent)Print("Нет   "+Path.GetFileName(j));
-  bool zb=new[]{"ZombieBuddy.jar","zbNative.dll"}.All(x=>File.Exists(Path.Combine(game,x)));
-  if(!zb&&jars.Length>0)warnings=true;
-  Print(zb?"ZombieBuddy   файлы найдены, проверьте запуск в игре":"Установите ZombieBuddy по инструкции автора");
+  if(buddy){
+   if(!LoaderReady(game))Warn("Для установки ZombieBuddy нажмите «Установить / обновить» и подтвердите установку загрузчика.");
+   else Print("ZombieBuddy   файлы и параметр обычного запуска Steam на месте.");
+   if(!File.Exists(Path.Combine(home,"mods",Reset42)))Warn("При первом запуске игра очистит профиль. Повторите установку.");
+   if(ModIds(TextOf(files["mods/default.txt"])).Contains("ChadOptimizer")&&!File.Exists(Path.Combine(game,"chadboot","ChadBoot.jar")))
+    Print("В окне ZombieBuddy проверьте ChadBoot и Viewpoint. После разрешения ChadBoot перезапустите игру.");
+  }
   foreach(var kv in files.Where(a=>a.Key.StartsWith("mods/"))){
    string p=Path.Combine(home,kv.Key);
    if(!ModMatches(kv.Key,kv.Value,home))Warn("Отсутствует или изменён   "+kv.Key);
@@ -370,7 +387,7 @@ partial class Launcher:Form {
    headless=true;
    try{
     SelectSource(File.ReadLines(history).First());game=File.ReadAllText(Path.Combine(app,"game.txt"));
-    Audit("PZ Launcher 4.2.0   /   Проверка установленного профиля");
+    Audit("PZ Launcher 4.2.1   /   Проверка установленного профиля");
     using(var f=new Launcher()){
      SelectSource(File.ReadLines(history).First());
      f.CreateControl();var h=log.Handle;Run(false,false);

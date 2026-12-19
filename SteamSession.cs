@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -91,7 +91,7 @@ partial class Launcher {
   throw new Exception("Steam всё ещё отмечает игру запущенной. Проверьте состояние в библиотеке.");
  }
  static void CancelPoint(){
-  if(cancelled)throw new OperationCanceledException("Ожидание входа отменено");
+  if(cancelled)throw new OperationCanceledException("Ожидание отменено");
  }
  static bool RunningSteam(){
   var processes=Process.GetProcessesByName("steam");
